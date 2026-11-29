@@ -87,3 +87,4 @@ Do not use `docker compose down -v` for routine shutdowns. The `-v` option remov
 The local Jenkins environment, configuration, agent templates, lifecycle scripts, and backup/restore workflow have been implemented and tested.
 
 See `notes.txt` for the implementation and verification history.
+\nWebhook delivery test: 2026-11-29T19:27:36+01:00
