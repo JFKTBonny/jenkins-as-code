@@ -1,0 +1,45 @@
+services:
+  jenkins:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    image: custom-jenkins:1.0
+    container_name: jenkins-controller
+
+    restart: unless-stopped
+
+    ports:
+      - "8090:8080"
+      - "50000:50000"
+
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - ./casc:/var/jenkins_home/casc_configs:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+
+    group_add:
+      - "${DOCKER_GID}"
+
+    environment:
+      CASC_JENKINS_CONFIG: /var/jenkins_home/casc_configs
+
+      JENKINS_ADMIN_ID: ${JENKINS_ADMIN_ID}
+      JENKINS_ADMIN_PASSWORD: ${JENKINS_ADMIN_PASSWORD}
+
+      JENKINS_DEV_ID: ${JENKINS_DEV_ID}
+      JENKINS_DEV_PASSWORD: ${JENKINS_DEV_PASSWORD}
+
+      JENKINS_OPTS: "--prefix=/jenkins"
+      JAVA_OPTS: "-Djenkins.install.runSetupWizard=false"
+
+    networks:
+      - jenkins-network
+
+volumes:
+  jenkins_home:
+
+networks:
+  jenkins-network:
+    name: jenkins-network
+    driver: bridge

@@ -1,0 +1,87 @@
+
+jenkins:
+  clouds:
+    - docker:
+        name: "local-docker-cloud"
+        containerCap: 4
+
+        dockerApi:
+          connectTimeout: 60
+          readTimeout: 60
+          dockerHost:
+            uri: "unix:///var/run/docker.sock"
+
+        templates:
+          - name: "python-agent"
+            labelString: "python"
+            mode: EXCLUSIVE
+            instanceCapStr: "1"
+            remoteFs: "/home/jenkins/agent"
+            pullStrategy: PULL_NEVER
+            pullTimeout: 300
+            removeVolumes: true
+            retentionStrategy:
+              idleMinutes: 1
+            connector:
+              jnlp:
+                jenkinsUrl: "http://jenkins:8080/jenkins/"
+            dockerTemplateBase:
+              image: "santonix/jenkins-agent-python:local"
+              network: "jenkins-network"
+
+          - name: "node-agent"
+            labelString: "node"
+            mode: EXCLUSIVE
+            instanceCapStr: "1"
+            remoteFs: "/home/jenkins/agent"
+            pullStrategy: PULL_NEVER
+            pullTimeout: 300
+            removeVolumes: true
+            retentionStrategy:
+              idleMinutes: 1
+            connector:
+              jnlp:
+                jenkinsUrl: "http://jenkins:8080/jenkins/"
+            dockerTemplateBase:
+              image: "santonix/jenkins-agent-node:local"
+              network: "jenkins-network"
+
+          - name: "java-agent"
+            labelString: "java"
+            mode: EXCLUSIVE
+            instanceCapStr: "1"
+            remoteFs: "/home/jenkins/agent"
+            pullStrategy: PULL_NEVER
+            pullTimeout: 300
+            removeVolumes: true
+            retentionStrategy:
+              idleMinutes: 1
+            connector:
+              jnlp:
+                jenkinsUrl: "http://jenkins:8080/jenkins/"
+            dockerTemplateBase:
+              image: "santonix/jenkins-agent-java:local"
+              network: "jenkins-network"
+
+          - name: "docker-builder-agent"
+            labelString: "container-builder"
+            mode: EXCLUSIVE
+            instanceCapStr: "1"
+            remoteFs: "/home/jenkins/agent"
+            pullStrategy: PULL_NEVER
+            pullTimeout: 300
+            removeVolumes: true
+            retentionStrategy:
+              idleMinutes: 1
+            connector:
+              jnlp:
+                jenkinsUrl: "http://jenkins:8080/jenkins/"
+            dockerTemplateBase:
+              image: "santonix/jenkins-agent-docker:local"
+              network: "jenkins-network"
+              cpus: "2"
+              memoryLimit: 2048
+              extraGroups:
+                - "137"
+              mounts:
+                - "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock"

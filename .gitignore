@@ -1,0 +1,35 @@
+cat > .gitignore <<'EOF'
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Jenkins runtime data
+jenkins_home/
+.jenkins/
+workspace/
+workspaces/
+
+# Backups and archives
+backups/
+BACKUPS/
+*.tar
+*.tar.gz
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.venv/
+
+# Editor and OS artifacts
+.vscode/
+.idea/
+.DS_Store
+*.swp
+*.swo
+EOF

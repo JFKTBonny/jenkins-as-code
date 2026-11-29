@@ -1,0 +1,42 @@
+
+jenkins:
+  systemMessage: >
+    Jenkins CI/CD Platform.
+    Managed through Configuration as Code.
+
+  numExecutors: 0
+
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "${JENKINS_ADMIN_ID}"
+          password: "${JENKINS_ADMIN_PASSWORD}"
+
+        - id: "${JENKINS_DEV_ID}"
+          password: "${JENKINS_DEV_PASSWORD}"
+
+  authorizationStrategy:
+    globalMatrix:
+      entries:
+        - userOrGroup:
+            name: "authenticated"
+            permissions:
+              - "Overall/Read"
+
+        - userOrGroup:
+            name: "${JENKINS_ADMIN_ID}"
+            permissions:
+              - "Overall/Administer"
+
+        - userOrGroup:
+            name: "${JENKINS_DEV_ID}"
+            permissions:
+              - "Job/Build"
+              - "Job/Cancel"
+              - "Job/Read"
+
+unclassified:
+  location:
+    url: "http://localhost:8090/jenkins/"
+    adminAddress: "jenkins-admin@localhost"
