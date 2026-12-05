@@ -1,0 +1,1 @@
+gh pr list --state all --limit 10:  List github repository's pull requests
