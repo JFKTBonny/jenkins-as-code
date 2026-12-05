@@ -1,4 +1,3 @@
-cat > docs/security.md <<'EOF'
 
 # Jenkins Security Model
 
@@ -103,4 +102,60 @@ Potential improvements include:
 - Software Bill of Materials (SBOM).
 - Image signing and verification.
 - Automated security checks in CI.
-  EOF
+
+## 10. GitHub Branch Protection
+
+The repository protects two branches:
+
+- `main`
+- `develop`
+
+Both branches require pull requests before merging.
+
+### Required Jenkins Validation
+
+Both protected branches require the following Jenkins status check:
+
+`continuous-integration/jenkins/pr-head`
+
+Strict status checks are enabled. Pull requests must be up to date
+with their target branch before merging.
+
+### Review Requirements
+
+| Policy | main | develop |
+|---|---:|---:|
+| Required approvals | 1 | 0 |
+| Dismiss stale reviews | Yes | Yes |
+| Conversation resolution | Required | Required |
+| Administrator enforcement | Enabled | Enabled |
+
+### Additional Restrictions
+
+- Force pushes are disabled.
+- Branch deletion is disabled.
+- Signed commits are not currently required.
+- Linear history is not currently required.
+- CODEOWNERS approval is not currently required.
+
+### Policy Automation and Recovery
+
+Branch protection is managed through:
+
+`scripts/repo-branches-security.sh`
+
+The script supports:
+
+- `--backup-only`: Back up current GitHub protection settings.
+- `--apply-review-settings`: Apply review requirements.
+- `--apply-conversation-resolution`: Enable conversation resolution.
+- `--apply-jenkins-check`: Require Jenkins validation.
+
+Every apply operation requires a successful pre-change backup
+and explicit `APPLY` confirmation.
+
+Backups are stored outside the repository:
+
+`~/BACKUPS/JCasC/branch-protection`
+
+Never commit these backups to GitHub.
