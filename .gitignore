@@ -33,3 +33,5 @@ __pycache__/
 *.swp
 *.swo
 EOF
+# Local plugin manifest backup
+plugins/plugins.txt.bak
