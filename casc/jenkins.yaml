@@ -40,3 +40,21 @@ unclassified:
   location:
     url: "http://localhost:8090/jenkins/"
     adminAddress: "jenkins-admin@localhost"
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - usernamePassword:
+              scope: GLOBAL
+              id: github-branch-source-token
+              username: "${GITHUB_USERNAME}"
+              password: "${GITHUB_TOKEN}"
+              description: "GitHub Branch Source authentication"
+
+jobs:
+  - file: /var/jenkins_home/jobdsl/agent-docker-builder-test.groovy
+  - file: /var/jenkins_home/jobdsl/java-agent-test.groovy
+  - file: /var/jenkins_home/jobdsl/node-agent-test.groovy
+  - file: /var/jenkins_home/jobdsl/python-agent-test.groovy
+  - file: /var/jenkins_home/jobdsl/jenkins-as-code-multibranch.groovy

@@ -17,6 +17,7 @@ services:
       - jenkins_home:/var/jenkins_home
       - ./casc:/var/jenkins_home/casc_configs:ro
       - /var/run/docker.sock:/var/run/docker.sock
+      - ./jobs:/var/jenkins_home/jobdsl:ro
 
     group_add:
       - "${DOCKER_GID}"
@@ -29,6 +30,9 @@ services:
 
       JENKINS_DEV_ID: ${JENKINS_DEV_ID}
       JENKINS_DEV_PASSWORD: ${JENKINS_DEV_PASSWORD}
+
+      GITHUB_USERNAME: ${GITHUB_USERNAME}
+      GITHUB_TOKEN: ${GITHUB_TOKEN}
 
       JENKINS_OPTS: "--prefix=/jenkins"
       JAVA_OPTS: "-Djenkins.install.runSetupWizard=false"

@@ -50,7 +50,7 @@ JENKINS_CHECK_CONTEXT="continuous-integration/jenkins/pr-head"
 REQUIRE_STRICT_STATUS_CHECKS=true
 
 # Approval requirements.
-DEVELOP_APPROVALS=0
+DEVELOP_APPROVALS=1
 MAIN_APPROVALS=1
 
 # Review requirements.
