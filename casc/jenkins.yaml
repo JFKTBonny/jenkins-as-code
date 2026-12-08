@@ -45,6 +45,17 @@ unclassified:
     hookSecretConfigs:
       - credentialsId: "github-webhook-secret"
 
+  # SonarQube server used by withSonarQubeEnv('sonarqube') in
+  # services/<app>/Jenkinsfile. The webhook secret makes Jenkins reject
+  # quality-gate callbacks that SonarQube did not sign.
+  sonarGlobalConfiguration:
+    buildWrapperEnabled: true
+    installations:
+      - name: "sonarqube"
+        serverUrl: "http://sonarqube:9000"
+        credentialsId: "sonarqube-token"
+        webhookSecretId: "sonarqube-webhook-secret"
+
 credentials:
   system:
     domainCredentials:
@@ -62,6 +73,25 @@ credentials:
               secret: "${GITHUB_WEBHOOK_SECRET}"
               description: "Shared secret for GitHub webhook signatures"
 
+          - string:
+              scope: GLOBAL
+              id: sonarqube-token
+              secret: "${SONAR_TOKEN}"
+              description: "SonarQube analysis token for Jenkins"
+
+          - string:
+              scope: GLOBAL
+              id: sonarqube-webhook-secret
+              secret: "${SONAR_WEBHOOK_SECRET}"
+              description: "Shared secret for SonarQube quality-gate webhooks"
+
+          - string:
+              scope: GLOBAL
+              id: nvd-api-key
+              secret: "${NVD_API_KEY:-}"
+              description: "NVD API key for OWASP Dependency-Check (java-springboot)"
+
 jobs:
   - file: /var/jenkins_home/jobdsl/agent-tests.groovy
   - file: /var/jenkins_home/jobdsl/jenkins-as-code-multibranch.groovy
+  - file: /var/jenkins_home/jobdsl/services-multibranch.groovy

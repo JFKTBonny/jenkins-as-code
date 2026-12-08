@@ -2,7 +2,7 @@ jenkins:
   clouds:
     - docker:
         name: "local-docker-cloud"
-        containerCap: 4
+        containerCap: 6
 
         dockerApi:
           connectTimeout: 60
@@ -85,3 +85,33 @@ jenkins:
                 - "${DOCKER_GID}"
               mounts:
                 - "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock"
+
+          # DevSecOps agent for services/<app>/Jenkinsfile (label "docker").
+          # Builds run in sibling containers through the host Docker socket,
+          # so the workspace is bind-mounted at the SAME path on host and
+          # agent: `docker run -v "$WORKSPACE:..."` and docker.image().inside
+          # then see the real files. DOCKER_AGENT_WORKDIR must exist on the
+          # host and be owned by uid 1000 (the agent's jenkins user).
+          - name: "devsecops-agent"
+            labelString: "docker"
+            mode: EXCLUSIVE
+            instanceCapStr: "2"
+            remoteFs: "${DOCKER_AGENT_WORKDIR}"
+            pullStrategy: PULL_NEVER
+            pullTimeout: 300
+            removeVolumes: true
+            retentionStrategy:
+              idleMinutes: 5
+            connector:
+              jnlp:
+                jenkinsUrl: "http://jenkins:8080/jenkins/"
+            dockerTemplateBase:
+              image: "santonix/jenkins-agent-devsecops:local"
+              network: "jenkins-network"
+              cpus: "4"
+              memoryLimit: 6144
+              extraGroups:
+                - "${DOCKER_GID}"
+              mounts:
+                - "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock"
+                - "type=bind,src=${DOCKER_AGENT_WORKDIR},dst=${DOCKER_AGENT_WORKDIR}"
