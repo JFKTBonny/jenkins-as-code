@@ -1,0 +1,323 @@
+# Services DevSecOps Pipelines
+
+How the five sample services in `services/` (dotnet, golang,
+java-springboot, nodejs, python) were made to run their own DevSecOps
+pipelines on this Jenkins. Covered here: the tools, credentials, directories
+and networks, the order of the changes, and every problem found on the way
+with its fix.
+
+Work branch: `feature/services-samples`. Gate: each `services/<app>`
+pipeline must pass on Jenkins before the branch is merged into `develop`.
+
+---
+
+## 1. The big picture
+
+```mermaid
+flowchart LR
+    GH[GitHub<br/>JFKTBonny/jenkins-as-code] -- "webhook (push / PR)" --> CF[Cloudflare Tunnel] --> NX[nginx] --> JC
+
+    subgraph host[Docker host]
+      subgraph jnet[jenkins-network]
+        JC[Jenkins controller<br/>0 executors]
+        AG[devsecops agent<br/>label: docker]
+        SQ[SonarQube 26.12]
+        BC[build containers<br/>python / golang / maven / node / dotnet]
+        SC[sonar-scanner-cli]
+      end
+      subgraph snet[sonar-internal - no internet]
+        DB[(Postgres 17)]
+      end
+      SOCK[/var/run/docker.sock/]
+      WS[(host folder<br/>DOCKER_AGENT_WORKDIR)]
+    end
+
+    JC -- "starts on demand (Docker cloud)" --> AG
+    AG -- "docker run via socket" --> SOCK
+    SOCK -. creates .-> BC
+    SOCK -. creates .-> SC
+    SC -- "analysis" --> SQ
+    SQ -- "signed quality-gate webhook" --> JC
+    SQ --- DB
+    AG --- WS
+    BC --- WS
+```
+
+- **Nothing runs on the controller.** Every build runs in a fresh agent
+  container that the Docker cloud starts for the build and removes after it.
+- **Build and test steps run in language containers** (`docker.image(...).inside`).
+  The agent starts them through the host's Docker socket, so they are
+  *siblings* of the agent on the host, not nested inside it.
+- **Security tools** (gitleaks, trivy, syft, semgrep, checkov) are downloaded
+  into the workspace by each build and run inside the agent container.
+- **SonarQube** is a long-running compose service. Its database sits on an
+  internal network that nothing else uses.
+
+---
+
+## 2. Step 1: restore the services on a clean branch
+
+`develop` and `main` were identical, so they became the baseline. The services
+had been merged in PR #6 and reverted in PR #7, which means their commits were
+already part of `develop`'s history and merging the old branch again would have
+changed nothing.
+
+| Action | Result |
+|---|---|
+| Deleted the merged branches (`feature/public-https`, `feature/service-node`, `revert/pr-6-services`, local `feature/security-hardening`) | only `develop`, `main` and `feature/services-samples` remain |
+| Fast-forwarded `feature/services-samples` to `develop` | no force-push needed |
+| `git revert 9b30f11` (reverted the revert) | commit `de78a7d`: the services are back, with files identical to the original branch |
+
+---
+
+## 3. Step 2: Jenkins plugins
+
+Added to `plugins/plugins.txt` and pinned, with their dependencies resolved by
+`jenkins-plugin-cli` against the existing list:
+
+| Plugin | Why |
+|---|---|
+| `docker-workflow` | `docker.image(...).inside` in every Jenkinsfile |
+| `sonar` | `withSonarQubeEnv`, `waitForQualityGate` |
+| `warnings-ng` | `recordIssues` publishes every SARIF report |
+| deps: `analysis-model-api`, `data-tables-api`, `forensics-api`, `jsoup` | required by the above |
+
+Applied with `docker compose up -d --build jenkins`.
+
+---
+
+## 4. Step 3: the `docker` agent
+
+### 4.1 Agent image: `agents/devsecops/Dockerfile`
+
+Based on `jenkins/inbound-agent:latest-jdk21`, it adds:
+
+- `docker-ce-cli` and `docker-buildx-plugin`: to start build containers and build images
+- `curl`, `tar`, `git`: to download the security tools and run gitleaks
+- `python3` and `python3-venv`: semgrep and checkov run from a venv
+
+The image is built locally like the other agents (the cloud uses `PULL_NEVER`):
+
+```bash
+docker build -t santonix/jenkins-agent-devsecops:local agents/devsecops
+```
+
+### 4.2 Docker cloud template: `casc/docker-cloud.yaml`
+
+| Setting | Value | Reason |
+|---|---|---|
+| `labelString` | `docker` | what `agent { label 'docker' }` asks for |
+| `instanceCapStr` | `2` | at most 2 pipelines at once (`containerCap` raised 4 → 6) |
+| `cpus` / `memoryLimit` | `4` / `6144` MB | semgrep, checkov and trivy run inside the agent |
+| `extraGroups` | `${DOCKER_GID}` | lets the agent's `jenkins` user use the socket |
+| mount | `/var/run/docker.sock` | Docker access |
+| mount | `${DOCKER_AGENT_WORKDIR}` → **same path** | see 4.3 |
+| `remoteFs` | `${DOCKER_AGENT_WORKDIR}` | the workspace lives in that folder |
+
+### 4.3 Why the workspace has the same path on the host and in the agent
+
+A build container is started by the **host's** Docker daemon. When a pipeline
+runs `docker run -v "$WORKSPACE:/usr/src" ...`, the daemon looks for
+`$WORKSPACE` **on the host**, not inside the agent.
+
+```mermaid
+flowchart TB
+    subgraph wrong["Default agent workspace (/home/jenkins/agent)"]
+      A1[agent: /home/jenkins/agent/workspace/x] -.->|"docker run -v $WORKSPACE"| H1[host: /home/jenkins/agent/... does not exist<br/>container sees an empty folder]
+    end
+    subgraph right["Same-path bind mount (used here)"]
+      A2[agent: /home/bonny/jenkins-agent-work/workspace/x] ==>|"docker run -v $WORKSPACE"| H2[host: /home/bonny/jenkins-agent-work/workspace/x<br/>same files]
+    end
+```
+
+The host folder `/home/bonny/jenkins-agent-work` belongs to uid 1000, the same
+uid as the agent's `jenkins` user. It also holds `cache/dependency-check`, the
+NVD database, which therefore survives `cleanWs`.
+
+---
+
+## 5. Step 4: SonarQube
+
+### 5.1 Compose services (`docker-compose.yaml`)
+
+| Service | Image | Networks | Exposed |
+|---|---|---|---|
+| `sonarqube` | `sonarqube:26.12.0.136340-community` | `jenkins-network`, `sonar-internal` | `127.0.0.1:9000` only (not through nginx or the tunnel) |
+| `sonar-db` | `postgres:17-alpine` | `sonar-internal` (`internal: true`, no internet) | none |
+
+Volumes: `sonarqube_data`, `sonarqube_extensions`, `sonarqube_logs`, `sonar_db`.
+
+### 5.2 One-time setup (done through the SonarQube API)
+
+1. Changed the default `admin/admin` password to `SONAR_ADMIN_PASSWORD`.
+2. Generated a **global analysis token** named `jenkins` and saved it as `SONAR_TOKEN`.
+3. Allowed webhooks to the `jenkins-network` subnet:
+   `sonar.validateWebhooks.allowedAddresses = 172.21.0.0/16`. By default,
+   SonarQube refuses webhooks to private addresses.
+4. Created the webhook `jenkins` → `http://jenkins:8080/jenkins/sonarqube-webhook/`,
+   signed with `SONAR_WEBHOOK_SECRET`.
+5. Turned on `sonar.forceAuthentication = true`: nothing is visible without logging in.
+
+> If `jenkins-network` is ever recreated with another subnet, update the
+> allowed address in step 3.
+
+### 5.3 Quality-gate flow
+
+```mermaid
+sequenceDiagram
+    participant P as Pipeline (agent)
+    participant S as sonar-scanner container
+    participant Q as SonarQube
+    participant J as Jenkins controller
+    P->>S: docker run --network jenkins-network ...
+    S->>Q: upload analysis (SONAR_TOKEN)
+    S-->>P: .scannerwork/report-task.txt (task id)
+    P->>J: waitForQualityGate (reads the task id)
+    Q->>J: POST /sonarqube-webhook/ (HMAC with webhook secret)
+    J-->>P: gate OK or FAILED
+```
+
+---
+
+## 6. Step 5: credentials and `.env`
+
+Every secret lives in `.env` (git-ignored, mode 600). CasC turns them into
+Jenkins credentials, and the pipelines use them by ID only.
+
+| `.env` variable | Jenkins credential ID | Used by |
+|---|---|---|
+| `SONAR_TOKEN` | `sonarqube-token` (string) | `withSonarQubeEnv('sonarqube')`, all 5 services |
+| `SONAR_WEBHOOK_SECRET` | `sonarqube-webhook-secret` (string) | Jenkins checks the signatures of SonarQube webhooks |
+| `NVD_API_KEY` | `nvd-api-key` (string, optional) | OWASP Dependency-Check (java) |
+| `SONAR_DB_PASSWORD` | none | sonarqube ↔ postgres only |
+| `SONAR_ADMIN_PASSWORD` | none | human login at http://127.0.0.1:9000 (user `admin`) |
+| `DOCKER_AGENT_WORKDIR` | none | agent workspace path (section 4.3) |
+
+Also configured in CasC (`casc/jenkins.yaml`): the SonarQube server named
+`sonarqube` at `http://sonarqube:9000`, using the token and webhook-secret
+credentials above.
+
+Credentials used **only on `main`** (`registry-creds`, `cosign-key`,
+`cosign-password`, `kubeconfig-staging`, `kubeconfig-prod`) are not
+configured yet. See section 10.
+
+Changing a value in `.env` takes effect after `docker compose up -d jenkins`,
+which recreates the controller so it reads the environment again.
+
+---
+
+## 7. Step 6: the jobs (`jobs/services-multibranch.groovy`)
+
+A `services` folder with one multibranch job per service:
+
+| Setting | Value |
+|---|---|
+| Script path | `services/<app>/Jenkinsfile` |
+| Branches built | `develop`, `feature/*`, and PRs (`main` is excluded, see section 10) |
+| Discovery | branches not filed as PRs, plus PR heads (same as the existing job) |
+| Triggers | GitHub webhook, with a daily scan as fallback |
+| Retention | Jenkinsfile `buildDiscarder`: last **3** builds per branch; jobs of deleted branches: 3 kept |
+
+> Job DSL in CasC runs before Jenkins loads jobs from disk, so a **new**
+> folder only appears after one more controller restart. This happened on
+> the first deployment.
+
+---
+
+## 8. Step 7: Jenkinsfile changes (all five services)
+
+The Jenkinsfiles were written for a repository with the service at the root.
+Here every service lives in `services/<app>`.
+
+| Change | Why |
+|---|---|
+| `SERVICE_DIR = 'services/<app>'`, and every stage after Checkout wrapped in `dir(env.SERVICE_DIR)` | build, test and scan the service, not the whole repo |
+| Report and junit paths prefixed with `${env.SERVICE_DIR}`; `$WORKSPACE/$SERVICE_DIR` in `docker run -v` | archived reports and SARIF are found |
+| Scanner containers run with `--network jenkins-network` | they reach `http://sonarqube:9000` |
+| `-Dsonar.working.directory=/usr/src/.scannerwork` | the scanner image defaults to `/tmp`, so `report-task.txt` never reached the workspace |
+| gitleaks `--log-opts="-- ."` | scan only this service's history (section 9) |
+| Tool versions: gitleaks 8.30.1, trivy 0.77.0, syft 1.57.2, from release tarballs | trivy 0.56.2 had been removed from GitHub; piping `install.sh` from `main` was a supply-chain risk |
+| checkov `--output-file-path console,reports/checkov.sarif` | newer checkov expects a file, not a folder |
+| `buildDiscarder` keeps 3 builds | requested retention |
+
+All five files pass Jenkins' declarative linter
+(`/pipeline-model-converter/validate`).
+
+---
+
+## 9. Step 8: run, fail, fix, repeat
+
+Every fix was reproduced locally first (agent image, scanner container,
+semgrep, gitleaks, trivy) and pushed as its own commit.
+
+| # | Symptom | Root cause | Fix (commit) |
+|---|---|---|---|
+| 1 | Every pipeline failed in *Install Security Tools*, with no message | trivy v0.56.2 release removed (404); `install.sh` exited silently | current pinned versions, direct tarballs (`8af9abd`) |
+| 2 | Gitleaks: 35 leaks | `generic-api-key` false positives: plugin version strings in `plugins/plugins.txt` | scan each service's own folder history (`3885f8e`) |
+| 3 | *Quality Gate*: "Unable to guess SonarQube task id" | scanner wrote `report-task.txt` to `/tmp` inside its container | explicit `sonar.working.directory` (`0bfb9a1`) |
+| 4 | java: `No plugin found for prefix 'sonar'` | the short prefix does not resolve | full coordinates `org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar` (`8b94b61`) |
+| 5 | nodejs: semgrep *express-check-csurf-middleware-usage* | stateless JSON API: no cookies or sessions, JSON-only bodies, so CSRF does not apply | `nosemgrep` with the reason written next to it (`8b94b61`) |
+| 6 | python: pip-audit crash | container user has an unwritable `HOME` | `--cache-dir "$PIP_CACHE_DIR/pip-audit"` (`ac4dc0b`) |
+| 7 | java: Dependency-Check "Invalid API Key, length 0" | an empty key is rejected, and it is also read from the environment | key optional, empty variable unset; NVD data cached on the host (`ca0dae3`, `764c95c`) |
+| 8 | python: image scan, 7 HIGH | base image behind Debian security updates (openssl, zstd, glibc); pip's vendored setuptools listed in its SBOM | `apt-get upgrade` at build time; uninstall pip from the runtime image (`f9beb77`) |
+| 9 | All pipelines: checkov "Is a directory: reports" | checkov output path is now a file | `reports/checkov.sarif` (`f9beb77`) |
+| 10 | java: Trivy FS HTTP 429 from Maven Central | trivy fetched parent POMs online and the IP got rate-limited | offline scan using the build's `.m2` through a generated `settings.xml` (`764c95c`) |
+| 11 | java: 29 HIGH/CRITICAL in dependencies | Spring Boot 3.5.6; even 3.5.16 kept 13, and the spring-webmvc CRITICAL is fixed only in Spring 7 | **Spring Boot 4.2.0** (`starter-webmvc`, `starter-webmvc-test`); tests green, 0 HIGH/CRITICAL in code and image (`764c95c`) |
+
+No check was switched off. Every gate still enforces its threshold.
+
+---
+
+## 10. Status and what is left
+
+At the time of writing, on `feature/services-samples`:
+
+| Service | Result |
+|---|---|
+| dotnet | ✅ green (several consecutive runs) |
+| golang | ✅ green |
+| nodejs | ✅ green |
+| python | fixes pushed (`f9beb77`); waiting for the next run |
+| java-springboot | fixes pushed (`764c95c`); waiting for the next run |
+
+Before merging into `develop`:
+
+1. All five pipelines are green on the latest commit of the branch.
+2. Open the PR `feature/services-samples` → `develop` with the results.
+
+Known limitations, as decisions for later:
+
+- **`main` stages are placeholders.** Push & Sign, Deploy, DAST and Approval
+  use `registry.example.com`, Kubernetes credentials and a cosign key that do
+  not exist. `main` is therefore excluded from the services jobs until a real
+  registry and cluster exist.
+- **The Docker socket is root on the host.** Any pipeline on the `docker`
+  label is fully trusted. This is fine for this repository's own branches and
+  PRs. PRs from forks are not built, and should stay that way.
+- **Tools are downloaded on every run** (about 1–1.5 minutes per pipeline).
+  They could be baked into the agent image later.
+- **Every push rebuilds all five services** (multibranch jobs do not filter by
+  path).
+
+---
+
+## 11. Day-to-day commands
+
+```bash
+# SonarQube UI (local only): http://127.0.0.1:9000  user: admin
+grep '^SONAR_ADMIN_PASSWORD=' .env
+
+# Rebuild the agent image after editing agents/devsecops/Dockerfile
+docker build -t santonix/jenkins-agent-devsecops:local agents/devsecops
+
+# Apply .env, CasC or plugin changes
+docker compose up -d --build jenkins
+
+# Start or stop SonarQube
+docker compose up -d sonarqube sonar-db
+docker compose stop sonarqube sonar-db
+```
+
+Jenkins UI: **Services** folder → service → branch → build → *Artifacts* holds
+`reports/` (SARIF, SBOMs, dependency reports); the *SARIF* page lists the
+findings.
