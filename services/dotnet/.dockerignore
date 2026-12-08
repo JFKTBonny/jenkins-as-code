@@ -1,0 +1,15 @@
+.git
+.tools
+reports
+.scannerwork
+k8s
+Jenkinsfile
+README.md
+sonar-project.properties
+Dockerfile
+.dockerignore
+**/bin
+**/obj
+.nuget
+.dotnet-home
+tests

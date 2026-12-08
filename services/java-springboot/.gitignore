@@ -1,0 +1,6 @@
+# Pipeline workspace artefacts
+.tools/
+reports/
+.scannerwork/
+.m2/
+target/
