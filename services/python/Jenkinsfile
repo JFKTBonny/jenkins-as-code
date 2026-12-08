@@ -161,7 +161,8 @@ pipeline {
                   docker run --rm --network jenkins-network --user "$(id -u):$(id -g)" \
                     -e SONAR_HOST_URL -e SONAR_TOKEN="$SONAR_AUTH_TOKEN" \
                     -v "$WORKSPACE/$SERVICE_DIR:/usr/src" -w /usr/src sonarsource/sonar-scanner-cli \
-                    -Dsonar.projectKey="$APP_NAME"
+                    -Dsonar.projectKey="$APP_NAME" \
+                    -Dsonar.working.directory=/usr/src/.scannerwork
                 '''
               }
             }
