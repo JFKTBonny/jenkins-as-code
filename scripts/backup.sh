@@ -1,13 +1,16 @@
-
 #!/usr/bin/env bash
 
 set -euo pipefail
+
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$PROJECT_DIR"
 
 COMPOSE_FILE="docker-compose.yaml"
 SERVICE="jenkins"
 CONTAINER="jenkins-controller"
 VOLUME="jcasc_jenkins_home"
-BACKUP_DIR="/home/bonny/BACKUPS"
+BACKUP_DIR="$HOME/BACKUPS"
+HELPER_IMAGE="alpine:3.20"
 RETENTION=5
 
 TIMESTAMP=$(date '+%Y%m%d_%H%M%S')
@@ -33,6 +36,7 @@ if ! docker volume inspect "$VOLUME" >/dev/null 2>&1; then
 fi
 
 mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
 
 BACKUP_DIR=$(realpath "$BACKUP_DIR")
 BACKUP_PATH="$BACKUP_DIR/$BACKUP_FILE"
@@ -80,11 +84,14 @@ fi
 
 log "Creating backup archive..."
 
+# The helper container runs as root: create the archive private (umask 077)
+# and hand it to the invoking user, since it contains Jenkins secrets.
 docker run --rm \
     -v "${VOLUME}:/data:ro" \
     -v "${BACKUP_DIR}:/backup" \
-    alpine \
-    tar -czf "/backup/${BACKUP_FILE}" -C /data .
+    "$HELPER_IMAGE" \
+    sh -c 'umask 077 && tar -czf "/backup/$1" -C /data . && chown "$2" "/backup/$1"' \
+    sh "$BACKUP_FILE" "$(id -u):$(id -g)"
 
 log "Verifying backup archive..."
 

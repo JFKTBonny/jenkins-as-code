@@ -1,8 +1,7 @@
-
 #!/usr/bin/env bash
 
 # ============================================================
-# Repository: JFKTBONNY/jenkins-as-code
+# Repository: JFKTBonny/jenkins-as-code
 # Purpose: Manage GitHub branch protection as code.
 #
 # IMPORTANT:
@@ -43,14 +42,15 @@ BACKUP_DIR="$SYSTEM_BACKUP_ROOT/JCasC/branch-protection"
 REQUIRE_PULL_REQUESTS=true
 
 # Require Jenkins validation.
-# Keep false until the exact GitHub status-check name
-# has been identified and verified.
+# The context name below was verified against real PR status checks.
 REQUIRE_JENKINS_CHECK=true
 JENKINS_CHECK_CONTEXT="continuous-integration/jenkins/pr-head"
 REQUIRE_STRICT_STATUS_CHECKS=true
 
 # Approval requirements.
-DEVELOP_APPROVALS=1
+# develop needs no approval so the (single) maintainer can merge
+# their own feature branches; main still requires one.
+DEVELOP_APPROVALS=0
 MAIN_APPROVALS=1
 
 # Review requirements.
@@ -633,7 +633,8 @@ update_jenkins_status_check() {
             required_linear_history: .required_linear_history.enabled,
             allow_force_pushes: .allow_force_pushes.enabled,
             allow_deletions: .allow_deletions.enabled,
-            required_conversation_resolution: true,
+            block_creations: .block_creations.enabled,
+            required_conversation_resolution: (.required_conversation_resolution.enabled // false),
             lock_branch: .lock_branch.enabled,
             allow_fork_syncing: .allow_fork_syncing.enabled
         }' "$backup_file") || {
@@ -672,7 +673,7 @@ case "${1:-}" in
         ;;
 
     --apply-review-settings)
-        echo "Execution mode: APPLY REVIEW SETTINGS"
+        echo "Execution mode: APPLY REVIEW SETTINGS (main only)"
 
         validate_environment || exit 1
 
@@ -801,6 +802,7 @@ case "${1:-}" in
     *)
         echo "ERROR: Unknown argument: $1"
         echo "Usage: $0 [--backup-only | --apply-review-settings | --apply-conversation-resolution | --apply-jenkins-check]"
+        echo "  --apply-review-settings only changes main; develop is left as is."
         exit 1
         ;;
 

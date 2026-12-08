@@ -1,9 +1,10 @@
-
 #!/usr/bin/env bash
 
 set -Eeuo pipefail
 
-COMPOSE_FILE="docker-compose.yaml"
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+COMPOSE_FILE="${PROJECT_DIR}/docker-compose.yaml"
 CONTAINER="jenkins-controller"
 SERVICE="jenkins"
 VOLUME="jcasc_jenkins_home"
@@ -11,6 +12,7 @@ BACKUP_DIR="$HOME/BACKUPS"
 JENKINS_URL="http://localhost:8090/jenkins/login"
 TIMEOUT=150
 INTERVAL=5
+HELPER_IMAGE="alpine:3.20"
 
 log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1"
@@ -45,6 +47,8 @@ BACKUP_PATH=$(realpath "$1") || {
     log "ERROR: Backup file not found."
     exit 1
 }
+
+cd "$PROJECT_DIR"
 
 if [[ ! -f "$BACKUP_PATH" ]]; then
     log "ERROR: Backup file does not exist."
@@ -112,11 +116,13 @@ fi
 
 log "Creating safety backup of current Jenkins data..."
 
+# Private archive owned by the invoking user (see backup.sh).
 docker run --rm \
     -v "${VOLUME}:/data:ro" \
     -v "${BACKUP_DIR}:/backup" \
-    alpine \
-    tar -czf "/backup/${SAFETY_BACKUP}" -C /data .
+    "$HELPER_IMAGE" \
+    sh -c 'umask 077 && tar -czf "/backup/$1" -C /data . && chown "$2" "/backup/$1"' \
+    sh "$SAFETY_BACKUP" "$(id -u):$(id -g)"
 
 if ! tar -tzf "$SAFETY_PATH" >/dev/null 2>&1; then
     log "ERROR: Safety backup verification failed."
@@ -131,7 +137,7 @@ docker run --rm \
     -v "${VOLUME}:/data" \
     -v "${BACKUP_PARENT}:/source:ro" \
     -v "${BACKUP_DIR}:/safety:ro" \
-    alpine sh -c '
+    "$HELPER_IMAGE" sh -c '
         set -eu
 
         mkdir -p /tmp/restore

@@ -1,4 +1,3 @@
-cat > .gitignore <<'EOF'
 # Environment variables and secrets
 .env
 .env.*
@@ -32,6 +31,8 @@ __pycache__/
 .DS_Store
 *.swp
 *.swo
-EOF
 # Local plugin manifest backup
 plugins/plugins.txt.bak
+
+# CI lint virtualenv
+.lint-venv/
