@@ -10,6 +10,8 @@ This project provides a Jenkins controller, automated configuration, specialized
 - **Configuration as Code:** Modular YAML configuration.
 - **Docker Cloud:** Dynamically provisions specialized Jenkins agents.
 - **Persistent Storage:** Jenkins home stored in a Docker named volume.
+- **HTTPS Reverse Proxy:** nginx terminates TLS with a Let's Encrypt certificate.
+- **Public Access:** Cloudflare Tunnel publishes `https://bonnyzone.site/jenkins/` without opening router ports.
 - **Lifecycle Automation:** Deployment, validation, backup, restore, and service management scripts.
 
 ## Jenkins Agents
@@ -26,10 +28,14 @@ This project provides a Jenkins controller, automated configuration, specialized
 - `agents/` — Specialized agent Dockerfiles.
 - `casc/` — Jenkins Configuration as Code.
 - `docs/` — Project documentation.
+- `jobs/` — Job DSL scripts loaded by JCasC.
+- `nginx/` — Reverse-proxy configuration.
 - `plugins/` — Jenkins plugin list.
 - `scripts/` — Lifecycle and maintenance scripts.
+- `services/` — Sample applications built by the pipelines.
 - `Dockerfile` — Jenkins controller image.
-- `docker-compose.yaml` — Container orchestration.
+- `docker-compose.yaml` — Container orchestration (Jenkins, nginx, Cloudflare Tunnel).
+- `Jenkinsfile` — Pull request validation (shellcheck, yamllint).
 - `.env.example` — Environment variable template.
 - `notes.txt` — Implementation and test history.
 
@@ -45,7 +51,7 @@ This project provides a Jenkins controller, automated configuration, specialized
 1. Create your environment file using `.env.example`.
 2. Edit `.env` and provide the required values.
 3. Run `./scripts/deploy.sh`.
-4. Access Jenkins at `http://localhost:8090/jenkins/`.
+4. Access Jenkins at `http://localhost:8090/jenkins/` (local) or `https://bonnyzone.site/jenkins/` (public, once the Cloudflare Tunnel is set up).
 
 See [Deployment Guide](docs/deployment.md).
 
@@ -54,10 +60,11 @@ See [Deployment Guide](docs/deployment.md).
 | Script | Purpose |
 |---|---|
 | `scripts/validate-jenkins.sh` | Validate prerequisites and configuration |
-| `scripts/deploy.sh` | Build and deploy Jenkins |
-| `scripts/start.sh` | Start Jenkins |
-| `scripts/stop.sh` | Stop Jenkins without deleting persistent data |
-| `scripts/status.sh` | Check Jenkins status |
+| `scripts/deploy.sh` | Build and deploy the stack |
+| `scripts/start.sh` | Start Jenkins, nginx and the tunnel |
+| `scripts/stop.sh` | Stop the stack without deleting persistent data |
+| `scripts/status.sh` | Check Jenkins and HTTPS status |
+| `scripts/repo-branches-security.sh` | Inspect and apply GitHub branch protection |
 | `scripts/backup.sh` | Back up Jenkins data |
 | `scripts/restore.sh` | Restore a Jenkins backup |
 
@@ -87,4 +94,3 @@ Do not use `docker compose down -v` for routine shutdowns. The `-v` option remov
 The local Jenkins environment, configuration, agent templates, lifecycle scripts, and backup/restore workflow have been implemented and tested.
 
 See `notes.txt` for the implementation and verification history.
-\nWebhook delivery test: 2026-11-29T19:27:36+01:00

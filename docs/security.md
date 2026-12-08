@@ -63,6 +63,10 @@ Its workload must be restricted to trusted jobs.
 Do not allow untrusted pull requests or arbitrary contributor code
 to execute on this agent.
 
+The multibranch job deliberately does not discover pull requests from
+forks. Keep it that way: a fork PR could otherwise run code on an agent
+with Docker socket access.
+
 ## 6. Network Security
 
 The Jenkins controller and Docker agents communicate through the
@@ -70,11 +74,41 @@ dedicated Docker network:
 
 `jenkins-network`
 
-Only required communication ports should be exposed.
+Only required communication ports should be exposed:
+
+| Port | Bound to | Purpose |
+|---|---|---|
+| 8090 | `127.0.0.1` | Local Jenkins access and lifecycle scripts |
+| 443 | `127.0.0.1` | Local HTTPS testing through nginx |
+| 50000 | not published | Inbound agents, internal network only |
+
+The home router blocks inbound ports 80 and 443.
+
+### Public Access
+
+Public traffic reaches Jenkins only through the Cloudflare Tunnel, an
+outbound connection started by the `cloudflared` container:
+
+- TLS from browsers ends at Cloudflare; Cloudflare to nginx is HTTPS
+  with the Let's Encrypt certificate (mode **Full (strict)**).
+- Cloudflare Access is recommended in front of `/jenkins/`, with a
+  bypass rule for `/jenkins/github-webhook/` only.
+- The tunnel token in `.env` grants control of the tunnel. Treat it as
+  a password.
+
+### GitHub Webhook Signatures
+
+Jenkins verifies every webhook delivery with the shared secret
+`GITHUB_WEBHOOK_SECRET` (credential `github-webhook-secret`). The same
+value must be configured in the GitHub webhook settings. Unsigned or
+wrongly signed deliveries are rejected.
 
 ## 7. Backup Security
 
 Jenkins backups contain sensitive configuration and credential data.
+
+The backup and restore scripts create archives with mode `600`, owned by
+the user who ran the script, in a `700` backup directory.
 
 Keep backups outside the Git repository and restrict filesystem access.
 
@@ -94,8 +128,8 @@ Before publishing:
 
 Potential improvements include:
 
-- Dedicated secret-management integration.
-- TLS termination and secure external access.
+- Dedicated secret-management integration (e.g. Docker secrets read
+  through JCasC `${readFile:...}` instead of environment variables).
 - Restricted Docker daemon access.
 - Credential rotation procedures.
 - Image vulnerability scanning.
@@ -125,7 +159,7 @@ with their target branch before merging.
 
 | Policy | main | develop |
 |---|---:|---:|
-| Required approvals | 1 | 0 |
+| Required approvals | 1 | 0 (intentional: single maintainer merges own feature branches) |
 | Dismiss stale reviews | Yes | Yes |
 | Conversation resolution | Required | Required |
 | Administrator enforcement | Enabled | Enabled |

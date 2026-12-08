@@ -1,5 +1,3 @@
-cat > docs/architecture.md <<'EOF'
-
 # Jenkins-as-Code Architecture
 
 ## 1. Project Overview
@@ -18,7 +16,8 @@ and easier to deploy and recover.
 - Container name: `jenkins-controller`.
 - Compose service: `jenkins`.
 - Custom image: `custom-jenkins:1.0`.
-- HTTP endpoint: `http://localhost:8090/jenkins/`.
+- Local HTTP endpoint: `http://localhost:8090/jenkins/` (bound to `127.0.0.1` only).
+- Public endpoint: `https://bonnyzone.site/jenkins/` (through nginx and the Cloudflare Tunnel).
 - Uses a persistent Docker volume: `jcasc_jenkins_home`.
 
 ### Jenkins Configuration as Code
@@ -57,6 +56,40 @@ The controller and agents communicate through the Docker network:
 The Docker socket is mounted into the controller to allow Docker Cloud
 to provision agent containers.
 
+Inbound agents reach the controller on `jenkins:8080` and `jenkins:50000`
+inside this network. Port 50000 is not published on the host.
+
+### Reverse Proxy (nginx)
+
+- Container name: `jenkins-proxy`. Compose service: `nginx`.
+- Configuration: `nginx/jenkins.conf`.
+- Terminates HTTPS for `bonnyzone.site` with a Let's Encrypt wildcard
+  certificate mounted read-only from `/etc/letsencrypt`.
+- Forwards `/jenkins/` to `jenkins:8080` with the `X-Forwarded-*` headers
+  Jenkins needs to generate correct `https://` links.
+- Published on `127.0.0.1:443` only, for local testing.
+
+### Public Access (Cloudflare Tunnel)
+
+- Container name: `jenkins-tunnel`. Compose service: `cloudflared`.
+- Opens an outbound-only connection to Cloudflare, so the home router
+  keeps ports 80 and 443 closed.
+- Cloudflare routes `bonnyzone.site` through the tunnel to
+  `https://jenkins-proxy:443`.
+- Enabled with `COMPOSE_PROFILES=tunnel` and `CLOUDFLARE_TUNNEL_TOKEN`
+  in `.env`.
+
+```text
+Browser / GitHub webhook
+        │ HTTPS
+        ▼
+Cloudflare edge (bonnyzone.site, optional Cloudflare Access login)
+        ▲ outbound tunnel
+        │
+cloudflared ──HTTPS──▶ nginx ──HTTP──▶ Jenkins controller ──▶ Docker agents
+                  (jenkins-network)
+```
+
 ## 3. Persistent Storage
 
 Jenkins data is stored in the named Docker volume:
@@ -80,16 +113,34 @@ JCasC/
 │   ├── docker-cloud.yaml
 │   └── jenkins.yaml
 ├── docs/
+├── jobs/
+│   ├── agent-tests.groovy
+│   └── jenkins-as-code-multibranch.groovy
+├── nginx/
+│   └── jenkins.conf
 ├── plugins/
 │   └── plugins.txt
 ├── scripts/
+├── services/
 ├── .env.example
 ├── .gitignore
+├── .yamllint
 ├── Dockerfile
 ├── docker-compose.yaml
+├── Jenkinsfile
 ├── README.md
 └── notes.txt
 ```
+
+- `jobs/`: Job DSL scripts loaded by JCasC (agent smoke tests and the
+  multibranch pipeline for this repository).
+- `nginx/`: reverse-proxy configuration.
+- `services/`: sample applications built by the pipelines.
+- `Jenkinsfile`: PR validation pipeline (shellcheck, yamllint, structure).
+
+The Compose project name is fixed to `jcasc` in `docker-compose.yaml`,
+so the volume is always `jcasc_jenkins_home`, whatever the clone
+directory is called.
 
 ## 5. Security Considerations
 
@@ -101,10 +152,13 @@ JCasC/
 
 ## 6. High-Level Architecture Flow
 
-1. Docker Compose starts the Jenkins controller.
-2. Jenkins loads its configuration through JCasC.
+1. Docker Compose starts the Jenkins controller, nginx and, when enabled,
+   the Cloudflare Tunnel.
+2. Jenkins loads its configuration through JCasC, including the Job DSL
+   scripts in `jobs/`.
 3. Jenkins initializes authentication and authorization.
-4. Docker Cloud provisions agents when jobs request matching labels.
-5. Agents execute workloads and terminate when no longer needed.
-6. Jenkins data persists in the named Docker volume.
-   EOF
+4. Users and GitHub webhooks reach Jenkins through Cloudflare, the tunnel
+   and nginx.
+5. Docker Cloud provisions agents when jobs request matching labels.
+6. Agents execute workloads and terminate when no longer needed.
+7. Jenkins data persists in the named Docker volume.

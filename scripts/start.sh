@@ -1,12 +1,15 @@
-
 #!/usr/bin/env bash
 
 set -euo pipefail
+
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$PROJECT_DIR"
 
 COMPOSE_FILE="docker-compose.yaml"
 SERVICE="jenkins"
 CONTAINER="jenkins-controller"
 JENKINS_URL="http://localhost:8090/jenkins/login"
+PUBLIC_HOST="bonnyzone.site"
 TIMEOUT=150
 INTERVAL=5
 
@@ -21,20 +24,14 @@ fi
 
 if [[ ! -f "$COMPOSE_FILE" ]]; then
     log "ERROR: $COMPOSE_FILE not found."
-    log "Run this script from the project root."
     exit 1
 fi
 
-CONTAINER_STATE=$(docker inspect \
-    --format '{{.State.Status}}' "$CONTAINER" 2>/dev/null || true)
+# --no-recreate: create containers that do not exist yet and start stopped
+# ones, but never replace an existing container (that is deploy.sh's job).
+log "Starting Jenkins stack (Jenkins, nginx and, if enabled, the tunnel)..."
 
-if [[ "$CONTAINER_STATE" == "running" ]]; then
-    log "Jenkins is already running."
-else
-    log "Starting Jenkins..."
-
-    docker compose start "$SERVICE"
-fi
+docker compose up -d --no-recreate
 
 log "Waiting for Jenkins to become ready..."
 
@@ -68,9 +65,20 @@ if [[ "$ELAPSED" -ge "$TIMEOUT" ]]; then
     exit 1
 fi
 
+log "Checking HTTPS through nginx..."
+
+if curl -fIsS --resolve "${PUBLIC_HOST}:443:127.0.0.1" \
+    "https://${PUBLIC_HOST}/jenkins/login" >/dev/null 2>&1; then
+    log "nginx HTTPS endpoint is responding."
+else
+    log "WARNING: Jenkins is up, but nginx HTTPS is not responding."
+    docker compose logs --tail=20 nginx
+fi
+
 log "Checking final container state..."
 
 docker compose ps
 
 log "Jenkins started successfully."
-log "URL: http://localhost:8090/jenkins/"
+log "Local URL:  http://localhost:8090/jenkins/"
+log "Public URL: https://${PUBLIC_HOST}/jenkins/"

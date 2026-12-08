@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 
 set -Eeuo pipefail
@@ -68,7 +67,7 @@ log "Checking validation script"
 
 log "Running pre-deployment validation"
 
-if ! "$VALIDATE_SCRIPT"; then
+if ! "$VALIDATE_SCRIPT" --pre-deploy; then
     fail "Pre-deployment validation failed. Deployment aborted."
 fi
 
@@ -84,13 +83,15 @@ docker compose -f "$COMPOSE_FILE" build jenkins ||
     fail "Jenkins image build failed"
 
 # --------------------------------------------------
-# 4. Start Jenkins
+# 4. Start the stack
 # --------------------------------------------------
 
-log "Starting Jenkins controller"
+# Recreates any container whose configuration changed. Starts Jenkins,
+# nginx and, when COMPOSE_PROFILES=tunnel is set, the Cloudflare tunnel.
+log "Starting Jenkins stack"
 
-docker compose -f "$COMPOSE_FILE" up -d jenkins ||
-    fail "Jenkins startup command failed"
+docker compose -f "$COMPOSE_FILE" up -d ||
+    fail "Jenkins stack startup command failed"
 
 # --------------------------------------------------
 # 5. Wait for Jenkins readiness
@@ -131,6 +132,13 @@ if [[ "$READY" != true ]]; then
 fi
 
 log "Jenkins HTTP endpoint is responding"
+
+log "Running post-deployment validation"
+
+if ! "$VALIDATE_SCRIPT"; then
+    show_diagnostics
+    fail "Post-deployment validation failed"
+fi
 
 log "Checking final container state"
 
