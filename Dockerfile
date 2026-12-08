@@ -1,4 +1,3 @@
-
 FROM jenkins/jenkins:lts-jdk21
 
 USER root
@@ -20,4 +19,4 @@ RUN jenkins-plugin-cli \
 USER jenkins
 
 # Jenkins Configuration as Code location
-ENV CASC_JENKINS_CONFIG=/var/jenkins_home/casc_configs/jenkins.yaml
+ENV CASC_JENKINS_CONFIG=/var/jenkins_home/casc_configs

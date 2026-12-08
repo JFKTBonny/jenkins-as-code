@@ -1,0 +1,10 @@
+extends: default
+
+rules:
+  # Long URLs and image references are clearer on one line
+  line-length: disable
+  # docker-compose / JCasC files do not use the --- document marker
+  document-start: disable
+  # GitHub-style "on:" keys and yes/no values are not used here
+  truthy:
+    check-keys: false
