@@ -1,7 +1,0 @@
-# Pipeline workspace artefacts
-.tools/
-reports/
-.scannerwork/
-node_modules/
-.npm/
-coverage/
