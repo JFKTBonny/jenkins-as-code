@@ -1,5 +1,3 @@
-cat > docs/backup-and-restore.md <<'EOF'
-
 # Jenkins Backup and Restore
 
 ## 1. Purpose
@@ -109,16 +107,19 @@ If restoration introduces problems:
 Backup archives contain sensitive Jenkins data, including credentials
 and encryption-related files.
 
-Protect the backup directory:
+The scripts protect them automatically:
+
+- `~/BACKUPS` is set to mode `700`.
+- Archives are created with mode `600` and owned by the user who ran
+  the script (the helper container runs as root, so ownership is handed
+  back explicitly).
+
+Archives made before this change may be owned by root and readable by
+everyone. Fix them once:
 
 ```bash
-chmod 700 ~/BACKUPS
-```
-
-Restrict archive permissions:
-
-```bash
-chmod 600 ~/BACKUPS/JCasC_backup_<timestamp>.tar.gz
+sudo chown "$USER:$USER" ~/BACKUPS/*.tar.gz
+chmod 600 ~/BACKUPS/*.tar.gz
 ```
 
 Keep backups outside Git and never publish them to a public repository.
@@ -135,4 +136,3 @@ On 2026-11-29, the following restore test succeeded:
 - Administrator and developer authentication verified.
 - Authorization levels preserved.
 - All four Docker agent test jobs succeeded after restoration.
-  EOF
