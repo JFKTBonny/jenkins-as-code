@@ -193,7 +193,7 @@ pipeline {
                   sh '''
                     . .venv/bin/activate
                     pip install -q pip-audit
-                    pip-audit -r requirements.txt --strict -f json -o reports/pip-audit.json
+                    pip-audit -r requirements.txt --strict --cache-dir "$PIP_CACHE_DIR/pip-audit" -f json -o reports/pip-audit.json
                   '''
                 }
               }
