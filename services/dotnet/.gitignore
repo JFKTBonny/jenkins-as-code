@@ -1,0 +1,9 @@
+# Pipeline workspace artefacts
+.tools/
+reports/
+.scannerwork/
+bin/
+obj/
+.nuget/
+.dotnet-home/
+TestResults/

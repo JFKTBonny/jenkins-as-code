@@ -1,0 +1,344 @@
+// =============================================================================
+// Jenkinsfile — Java / Spring Boot (Maven) — DevSecOps pipeline
+// -----------------------------------------------------------------------------
+// Stage map (identical across all framework Jenkinsfiles in this set):
+//   1  Checkout                 git
+//   2  Install Security Tools   Gitleaks, Trivy, Syft, Cosign, kubectl, Semgrep, Checkov
+//   3  Secrets Scan             Gitleaks
+//   4  Build                    Maven (in maven container)
+//   5  Unit Tests & Coverage    Maven Surefire + JaCoCo
+//   6  SAST                     Semgrep  ||  SonarQube (sonar-maven-plugin)
+//   7  Quality Gate             SonarQube webhook
+//   8  SCA                      OWASP Dependency-Check (maven plugin)  ||  Trivy fs
+//   9  IaC Scan                 Checkov
+//   10 Build Image              Docker
+//   11 Image Scan               Trivy image
+//   12 SBOM                     Syft (CycloneDX + SPDX)
+//   13 Push & Sign Image        Docker + Cosign            (main only)
+//   14 Deploy · Staging         kubectl                    (main only)
+//   15 DAST                     OWASP ZAP baseline         (main only)
+//   16 Approval                 Jenkins input              (main only)
+//   17 Deploy · Production      kubectl                    (main only)
+// =============================================================================
+
+pipeline {
+  // Agent needs: docker, git, curl, tar, python3 (+ python3-venv)
+  agent { label 'docker' }
+
+  options {
+    timestamps()
+    timeout(time: 90, unit: 'MINUTES')
+    buildDiscarder(logRotator(numToKeepStr: '20'))
+    disableConcurrentBuilds()
+  }
+
+  environment {
+    APP_NAME     = 'spring-app'
+    REGISTRY     = 'registry.example.com/team'
+    IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
+    STAGING_URL  = 'https://staging.example.com'
+
+    // Where security tools are installed (inside the workspace, no root needed)
+    TOOLS = "${WORKSPACE}/.tools"
+    BIN   = "${WORKSPACE}/.tools/bin"
+    VENV  = "${WORKSPACE}/.tools/venv/bin"
+
+    // Pinned tool versions — bump deliberately, never use "latest" in CI
+    GITLEAKS_VERSION = '8.21.2'
+    TRIVY_VERSION    = '0.56.2'
+    SYFT_VERSION     = '1.14.0'
+    COSIGN_VERSION   = '2.4.1'
+    KUBECTL_VERSION  = '1.31.1'
+
+    // Language toolchain: pulled as a container, so nothing is installed on the agent
+    BUILD_IMAGE = 'maven:3.9-eclipse-temurin-21'
+    MVN         = 'mvn -B -ntp -Dmaven.repo.local=.m2'
+  }
+
+  stages {
+
+    // 1 ───────────────────────────────────────────────────────────────────────
+    stage('Checkout') {
+      steps {
+        checkout scm
+        sh 'mkdir -p reports'
+      }
+    }
+
+    // 2 ───────────────────────────────────────────────────────────────────────
+    stage('Install Security Tools') {
+      steps {
+        sh '''
+          set -eu
+          mkdir -p "$BIN"
+
+          # Gitleaks — secrets scanner (static binary from GitHub releases)
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C "$BIN" gitleaks
+
+          # Trivy — SCA / container image scanner (official install script)
+          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+            | sh -s -- -b "$BIN" "v${TRIVY_VERSION}"
+
+          # Syft — SBOM generator (official install script)
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
+            | sh -s -- -b "$BIN" "v${SYFT_VERSION}"
+
+          # Cosign — container image signing
+          curl -sSfL -o "$BIN/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          chmod +x "$BIN/cosign"
+
+          # kubectl — Kubernetes deployments
+          curl -sSfL -o "$BIN/kubectl" \
+            "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          chmod +x "$BIN/kubectl"
+
+          # Semgrep (SAST) + Checkov (IaC) — Python packages in an isolated venv
+          # (pin exact versions via a requirements file in production)
+          python3 -m venv "$TOOLS/venv"
+          "$VENV/pip" install -q --upgrade pip semgrep checkov
+
+          "$BIN/gitleaks" version; "$BIN/trivy" --version; "$BIN/syft" version
+          "$VENV/semgrep" --version; "$VENV/checkov" --version
+        '''
+      }
+    }
+
+    // 3 ───────────────────────────────────────────────────────────────────────
+    stage('Secrets Scan · Gitleaks') {
+      steps {
+        // Scans git history; fails the build if any secret is found
+        sh '"$BIN/gitleaks" git --redact --exit-code 1 --report-format sarif --report-path reports/gitleaks.sarif .'
+      }
+    }
+
+    // 4 ───────────────────────────────────────────────────────────────────────
+    stage('Build') {
+      steps {
+        script {
+          // Maven + JDK come from the container image.
+          // Alternative: `tools { maven 'Maven-3.9'; jdk 'JDK-21' }` via Global Tool Configuration.
+          docker.image(env.BUILD_IMAGE).inside {
+            sh '$MVN clean package -DskipTests'
+          }
+        }
+      }
+    }
+
+    // 5 ───────────────────────────────────────────────────────────────────────
+    stage('Unit Tests & Coverage') {
+      steps {
+        script {
+          docker.image(env.BUILD_IMAGE).inside {
+            // JaCoCo invoked by coordinates, so it works even if it is not in the pom
+            sh '''
+              $MVN org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test \
+                   org.jacoco:jacoco-maven-plugin:0.8.12:report
+            '''
+          }
+        }
+      }
+      post {
+        always { junit allowEmptyResults: true, testResults: 'target/surefire-reports/*.xml' }
+      }
+    }
+
+    // 6 ───────────────────────────────────────────────────────────────────────
+    stage('SAST') {
+      parallel {
+        stage('Semgrep') {
+          steps {
+            sh '''
+              "$VENV/semgrep" scan --config p/default --config p/java \
+                --exclude .m2 --exclude .tools \
+                --sarif --output reports/semgrep.sarif --error
+            '''
+          }
+        }
+        stage('SonarQube') {
+          steps {
+            // 'sonarqube' = server name in Manage Jenkins → System → SonarQube servers
+            withSonarQubeEnv('sonarqube') {
+              script {
+                docker.image(env.BUILD_IMAGE).inside {
+                  sh '''
+                    $MVN sonar:sonar \
+                      -Dsonar.projectKey="$APP_NAME" \
+                      -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
+                  '''
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 7 ───────────────────────────────────────────────────────────────────────
+    stage('Quality Gate') {
+      steps {
+        // Requires a SonarQube webhook → https://<jenkins>/sonarqube-webhook/
+        timeout(time: 10, unit: 'MINUTES') {
+          waitForQualityGate abortPipeline: true
+        }
+      }
+    }
+
+    // 8 ───────────────────────────────────────────────────────────────────────
+    stage('SCA') {
+      parallel {
+        stage('OWASP Dependency-Check') {
+          steps {
+            withCredentials([string(credentialsId: 'nvd-api-key', variable: 'NVD_API_KEY')]) {
+              script {
+                docker.image(env.BUILD_IMAGE).inside {
+                  sh '''
+                    $MVN org.owasp:dependency-check-maven:10.0.4:check \
+                      -DnvdApiKey="$NVD_API_KEY" \
+                      -DfailBuildOnCVSS=7 \
+                      -Dformats=HTML,JSON,SARIF \
+                      -DoutputDirectory=reports
+                  '''
+                }
+              }
+            }
+          }
+        }
+        stage('Trivy FS') {
+          steps {
+            sh '''
+              "$BIN/trivy" fs --scanners vuln --skip-dirs .m2,.tools \
+                --format sarif --output reports/trivy-fs.sarif .
+              "$BIN/trivy" fs --scanners vuln --skip-dirs .m2,.tools \
+                --severity HIGH,CRITICAL --exit-code 1 .
+            '''
+          }
+        }
+      }
+    }
+
+    // 9 ───────────────────────────────────────────────────────────────────────
+    stage('IaC Scan · Checkov') {
+      steps {
+        sh '''
+          "$VENV/checkov" -d . --framework dockerfile kubernetes helm terraform \
+            --skip-path .m2 --skip-path .tools \
+            --output cli --output sarif --output-file-path console,reports --compact
+        '''
+      }
+    }
+
+    // 10 ──────────────────────────────────────────────────────────────────────
+    stage('Build Image') {
+      steps {
+        sh 'docker build --pull -t "$IMAGE" --label org.opencontainers.image.revision="$GIT_COMMIT" .'
+      }
+    }
+
+    // 11 ──────────────────────────────────────────────────────────────────────
+    stage('Image Scan · Trivy') {
+      steps {
+        sh '''
+          "$BIN/trivy" image --format sarif --output reports/trivy-image.sarif "$IMAGE"
+          "$BIN/trivy" image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
+        '''
+      }
+    }
+
+    // 12 ──────────────────────────────────────────────────────────────────────
+    stage('SBOM · Syft') {
+      steps {
+        sh '''
+          "$BIN/syft" "docker:$IMAGE" \
+            -o cyclonedx-json=reports/sbom.cdx.json \
+            -o spdx-json=reports/sbom.spdx.json
+        '''
+      }
+    }
+
+    // 13 ──────────────────────────────────────────────────────────────────────
+    stage('Push & Sign Image') {
+      when { branch 'main' }
+      steps {
+        withCredentials([
+          usernamePassword(credentialsId: 'registry-creds', usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS'),
+          file(credentialsId: 'cosign-key', variable: 'COSIGN_KEY'),
+          string(credentialsId: 'cosign-password', variable: 'COSIGN_PASSWORD')
+        ]) {
+          sh '''
+            echo "$REG_PASS" | docker login "${REGISTRY%%/*}" -u "$REG_USER" --password-stdin
+            docker push "$IMAGE"
+            DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE")
+            "$BIN/cosign" sign   --yes --key "$COSIGN_KEY" "$DIGEST"
+            "$BIN/cosign" attest --yes --key "$COSIGN_KEY" --type cyclonedx \
+              --predicate reports/sbom.cdx.json "$DIGEST"
+          '''
+        }
+      }
+    }
+
+    // 14 ──────────────────────────────────────────────────────────────────────
+    stage('Deploy · Staging') {
+      when { branch 'main' }
+      steps {
+        withCredentials([file(credentialsId: 'kubeconfig-staging', variable: 'KUBECONFIG')]) {
+          sh '''
+            "$BIN/kubectl" -n staging set image deployment/"$APP_NAME" app="$IMAGE"
+            "$BIN/kubectl" -n staging rollout status deployment/"$APP_NAME" --timeout=180s
+          '''
+        }
+      }
+    }
+
+    // 15 ──────────────────────────────────────────────────────────────────────
+    stage('DAST · OWASP ZAP') {
+      when { branch 'main' }
+      steps {
+        // Run from the official container; -I = fail only on FAIL rules, not WARN
+        sh '''
+          chmod 777 reports
+          docker run --rm -v "$WORKSPACE/reports:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t "$STAGING_URL" -I \
+              -r zap-report.html -J zap-report.json -x zap-report.xml
+        '''
+      }
+    }
+
+    // 16 ──────────────────────────────────────────────────────────────────────
+    stage('Approval') {
+      when { branch 'main' }
+      steps {
+        timeout(time: 1, unit: 'DAYS') {
+          input message: "Deploy ${IMAGE} to production?", ok: 'Deploy', submitter: 'release-managers'
+        }
+      }
+    }
+
+    // 17 ──────────────────────────────────────────────────────────────────────
+    stage('Deploy · Production') {
+      when { branch 'main' }
+      steps {
+        withCredentials([file(credentialsId: 'kubeconfig-prod', variable: 'KUBECONFIG')]) {
+          sh '''
+            "$BIN/cosign" verify --key cosign.pub "$IMAGE" >/dev/null   # only deploy signed images
+            "$BIN/kubectl" -n production set image deployment/"$APP_NAME" app="$IMAGE"
+            "$BIN/kubectl" -n production rollout status deployment/"$APP_NAME" --timeout=300s
+          '''
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      archiveArtifacts artifacts: 'reports/**', allowEmptyArchive: true
+      recordIssues enabledForFailure: true, tools: [sarif(pattern: 'reports/*.sarif')]
+      sh 'docker rmi "$IMAGE" || true'
+      cleanWs()
+    }
+    failure {
+      echo "DevSecOps pipeline failed for ${APP_NAME} #${BUILD_NUMBER} — see reports/ artifacts."
+    }
+  }
+}
