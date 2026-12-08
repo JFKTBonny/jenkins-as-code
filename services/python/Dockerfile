@@ -5,9 +5,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
+# Base images lag behind Debian security updates: apply them at build time
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+# pip is only needed to install; removing it shrinks the runtime surface
+# (and drops its vendored pkg_resources/setuptools SBOM entry)
+RUN pip install -r requirements.txt && pip uninstall -y pip
 
 COPY app ./app
 COPY wsgi.py .

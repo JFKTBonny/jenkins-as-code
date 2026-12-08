@@ -222,7 +222,7 @@ pipeline {
           sh '''
             "$VENV/checkov" -d . --framework dockerfile kubernetes helm terraform \
               --skip-path .venv --skip-path .tools \
-              --output cli --output sarif --output-file-path console,reports --compact
+              --output cli --output sarif --output-file-path console,reports/checkov.sarif --compact
           '''
         }
       }
