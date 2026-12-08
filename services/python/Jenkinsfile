@@ -74,9 +74,11 @@ pipeline {
 
     // 3
     stage('Secrets Scan · Gitleaks') {
+      // Only this service's folder history: repo-level files (e.g. plugin
+      // version strings in plugins/plugins.txt) are not this pipeline's scope
       steps {
         dir(env.SERVICE_DIR) {
-          sh '"$BIN/gitleaks" git --redact --exit-code 1 --report-format sarif --report-path reports/gitleaks.sarif .'
+          sh '"$BIN/gitleaks" git --redact --exit-code 1 --log-opts="-- ." --report-format sarif --report-path reports/gitleaks.sarif .'
         }
       }
     }
