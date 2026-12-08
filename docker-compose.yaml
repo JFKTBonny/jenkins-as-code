@@ -1,3 +1,7 @@
+# Fixed project name: keeps the volume called jcasc_jenkins_home
+# no matter which folder the repository is cloned into.
+name: jcasc
+
 services:
   jenkins:
     build:
@@ -10,13 +14,15 @@ services:
     restart: unless-stopped
 
     ports:
-      - "8090:8080"
-      - "50000:50000"
+      # Local access only (scripts, host browser); public traffic goes through nginx
+      - "127.0.0.1:8090:8080"
+      # 50000 (inbound agents) stays internal: agents connect over jenkins-network
 
     volumes:
       - jenkins_home:/var/jenkins_home
       - ./casc:/var/jenkins_home/casc_configs:ro
       - /var/run/docker.sock:/var/run/docker.sock
+      - ./jobs:/var/jenkins_home/jobdsl:ro
 
     group_add:
       - "${DOCKER_GID}"
@@ -30,8 +36,61 @@ services:
       JENKINS_DEV_ID: ${JENKINS_DEV_ID}
       JENKINS_DEV_PASSWORD: ${JENKINS_DEV_PASSWORD}
 
+      GITHUB_USERNAME: ${GITHUB_USERNAME}
+      GITHUB_TOKEN: ${GITHUB_TOKEN}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET}
+
+      # Read by casc/docker-cloud.yaml for the builder agent's extraGroups
+      DOCKER_GID: ${DOCKER_GID}
+
       JENKINS_OPTS: "--prefix=/jenkins"
       JAVA_OPTS: "-Djenkins.install.runSetupWizard=false"
+
+    networks:
+      - jenkins-network
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: jenkins-proxy
+
+    restart: unless-stopped
+
+    depends_on:
+      - jenkins
+
+    # Public traffic arrives through the Cloudflare Tunnel, not host ports.
+    # Loopback-only binding is kept for local testing.
+    ports:
+      - "127.0.0.1:443:443"
+
+    volumes:
+      - ./nginx/jenkins.conf:/etc/nginx/conf.d/default.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+
+    networks:
+      - jenkins-network
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0
+    container_name: jenkins-tunnel
+
+    restart: unless-stopped
+
+    # Only started when COMPOSE_PROFILES=tunnel is set in .env,
+    # so the stack runs normally before a tunnel token exists.
+    profiles:
+      - tunnel
+
+    depends_on:
+      - nginx
+
+    # Outbound-only connection to Cloudflare; no inbound router ports needed.
+    # Routing (bonnyzone.site -> https://jenkins-proxy:443) is set in the
+    # Cloudflare dashboard for this tunnel.
+    command: tunnel --no-autoupdate run
+
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
 
     networks:
       - jenkins-network

@@ -1,5 +1,3 @@
-cat > docs/troubleshooting.md <<'EOF'
-
 # Jenkins Troubleshooting Guide
 
 ## 1. Jenkins Container Is Not Running
@@ -178,20 +176,67 @@ another operation.
 
 Preserve the pre-restore safety archive whenever recovery is required.
 
-## 9. General Diagnostic Commands
+## 9. HTTPS via nginx Fails
+
+Test nginx locally, bypassing Cloudflare:
+
+```bash
+curl -I --resolve bonnyzone.site:443:127.0.0.1 \
+  https://bonnyzone.site/jenkins/login
+```
+
+Check the configuration and logs:
+
+```bash
+docker exec jenkins-proxy nginx -t
+docker compose logs --tail=50 nginx
+```
+
+If the certificate has expired, renew it (see the Deployment Guide,
+section 7) and reload nginx.
+
+If Jenkins shows "It appears that your reverse proxy set up is broken",
+check that `casc/jenkins.yaml` has
+`url: "https://bonnyzone.site/jenkins/"` and that nginx sends the
+`X-Forwarded-*` headers.
+
+## 10. Public URL Does Not Respond (Cloudflare Tunnel)
+
+```bash
+docker compose ps cloudflared
+docker compose logs --tail=50 cloudflared
+```
+
+- Container missing: set `COMPOSE_PROFILES=tunnel` in `.env` and run
+  `./scripts/start.sh`.
+- "Unauthorized" or token errors: re-copy `CLOUDFLARE_TUNNEL_TOKEN`.
+- Cloudflare error 502: check the tunnel's public hostname points to
+  `HTTPS` `jenkins-proxy:443` with origin server name `bonnyzone.site`.
+- Cloudflare error 526: the origin certificate is invalid or expired.
+
+## 11. GitHub Webhooks Are Rejected
+
+In GitHub → Settings → Webhooks → Recent Deliveries, a `403` or a
+signature error usually means the secret in GitHub does not match
+`GITHUB_WEBHOOK_SECRET` in `.env`. Fix the value and restart Jenkins.
+
+If Cloudflare Access is enabled, the webhook path needs a **Bypass**
+policy, otherwise deliveries receive the Access login page.
+
+## 12. General Diagnostic Commands
 
 ```bash
 docker compose ps
 docker compose logs --tail=100 jenkins
+docker compose logs --tail=50 nginx cloudflared
 docker volume inspect jcasc_jenkins_home
 docker network inspect jenkins-network
 docker system df
 df -h
 ```
 
-## 10. Important Warning
+## 13. Important Warning
 
 Do not use `docker compose down -v` as a routine troubleshooting command.
 
 It can delete the persistent Jenkins volume and cause data loss.
-EOF

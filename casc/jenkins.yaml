@@ -1,4 +1,3 @@
-
 jenkins:
   systemMessage: >
     Jenkins CI/CD Platform.
@@ -38,5 +37,31 @@ jenkins:
 
 unclassified:
   location:
-    url: "http://localhost:8090/jenkins/"
+    url: "https://bonnyzone.site/jenkins/"
     adminAddress: "jenkins-admin@localhost"
+
+  # Reject webhook deliveries that are not signed with the shared secret
+  gitHubPluginConfig:
+    hookSecretConfigs:
+      - credentialsId: "github-webhook-secret"
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - usernamePassword:
+              scope: GLOBAL
+              id: github-branch-source-token
+              username: "${GITHUB_USERNAME}"
+              password: "${GITHUB_TOKEN}"
+              description: "GitHub Branch Source authentication"
+
+          - string:
+              scope: GLOBAL
+              id: github-webhook-secret
+              secret: "${GITHUB_WEBHOOK_SECRET}"
+              description: "Shared secret for GitHub webhook signatures"
+
+jobs:
+  - file: /var/jenkins_home/jobdsl/agent-tests.groovy
+  - file: /var/jenkins_home/jobdsl/jenkins-as-code-multibranch.groovy

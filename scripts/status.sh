@@ -1,12 +1,14 @@
-
 #!/usr/bin/env bash
 
 set -euo pipefail
 
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$PROJECT_DIR"
+
 COMPOSE_FILE="docker-compose.yaml"
-SERVICE="jenkins"
 CONTAINER="jenkins-controller"
 JENKINS_URL="http://localhost:8090/jenkins/login"
+PUBLIC_HOST="bonnyzone.site"
 
 log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1"
@@ -42,10 +44,19 @@ log "Jenkins container is running."
 
 if curl -fIsS "$JENKINS_URL" >/dev/null 2>&1; then
     log "Jenkins HTTP health: OK"
-    log "Jenkins is operational."
 else
     log "WARNING: Container is running, but Jenkins HTTP is not responding."
     exit 1
 fi
+
+if curl -fIsS --resolve "${PUBLIC_HOST}:443:127.0.0.1" \
+    "https://${PUBLIC_HOST}/jenkins/login" >/dev/null 2>&1; then
+    log "nginx HTTPS health: OK"
+else
+    log "WARNING: nginx HTTPS is not responding."
+    exit 1
+fi
+
+log "Jenkins is operational."
 
 docker compose ps
