@@ -5,6 +5,7 @@ pipeline {
 
     options {
         timeout(time: 10, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '3'))
     }
 
     stages {

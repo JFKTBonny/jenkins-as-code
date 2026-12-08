@@ -218,6 +218,10 @@ A `services` folder with one multibranch job per service:
 | Triggers | GitHub webhook, with a daily scan as fallback |
 | Retention | Jenkinsfile `buildDiscarder`: last **3** builds per branch; jobs of deleted branches: 3 kept |
 
+The same 3-build retention applies to every job on this Jenkins: the root
+`Jenkinsfile` (`jenkins-as-code-multibranch`) and the agent smoke tests
+(`logRotator` in `jobs/agent-tests.groovy`).
+
 > Job DSL in CasC runs before Jenkins loads jobs from disk, so a **new**
 > folder only appears after one more controller restart. This happened on
 > the first deployment.
