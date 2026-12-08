@@ -34,6 +34,8 @@ pipeline {
 
   environment {
     APP_NAME     = 'spring-app'
+    // Monorepo: this service lives here; stages run inside it via dir()
+    SERVICE_DIR = 'services/java-springboot'
     REGISTRY     = 'registry.example.com/team'
     IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
     STAGING_URL  = 'https://staging.example.com'
@@ -61,7 +63,7 @@ pipeline {
     stage('Checkout') {
       steps {
         checkout scm
-        sh 'mkdir -p reports'
+        sh 'mkdir -p "$SERVICE_DIR/reports"'
       }
     }
 
@@ -108,19 +110,23 @@ pipeline {
     // 3 ───────────────────────────────────────────────────────────────────────
     stage('Secrets Scan · Gitleaks') {
       steps {
-        // Scans git history; fails the build if any secret is found
-        sh '"$BIN/gitleaks" git --redact --exit-code 1 --report-format sarif --report-path reports/gitleaks.sarif .'
+        dir(env.SERVICE_DIR) {
+          // Scans git history; fails the build if any secret is found
+          sh '"$BIN/gitleaks" git --redact --exit-code 1 --report-format sarif --report-path reports/gitleaks.sarif .'
+        }
       }
     }
 
     // 4 ───────────────────────────────────────────────────────────────────────
     stage('Build') {
       steps {
-        script {
-          // Maven + JDK come from the container image.
-          // Alternative: `tools { maven 'Maven-3.9'; jdk 'JDK-21' }` via Global Tool Configuration.
-          docker.image(env.BUILD_IMAGE).inside {
-            sh '$MVN clean package -DskipTests'
+        dir(env.SERVICE_DIR) {
+          script {
+            // Maven + JDK come from the container image.
+            // Alternative: `tools { maven 'Maven-3.9'; jdk 'JDK-21' }` via Global Tool Configuration.
+            docker.image(env.BUILD_IMAGE).inside {
+              sh '$MVN clean package -DskipTests'
+            }
           }
         }
       }
@@ -129,18 +135,20 @@ pipeline {
     // 5 ───────────────────────────────────────────────────────────────────────
     stage('Unit Tests & Coverage') {
       steps {
-        script {
-          docker.image(env.BUILD_IMAGE).inside {
-            // JaCoCo invoked by coordinates, so it works even if it is not in the pom
-            sh '''
-              $MVN org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test \
-                   org.jacoco:jacoco-maven-plugin:0.8.12:report
-            '''
+        dir(env.SERVICE_DIR) {
+          script {
+            docker.image(env.BUILD_IMAGE).inside {
+              // JaCoCo invoked by coordinates, so it works even if it is not in the pom
+              sh '''
+                $MVN org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test \
+                     org.jacoco:jacoco-maven-plugin:0.8.12:report
+              '''
+            }
           }
         }
       }
       post {
-        always { junit allowEmptyResults: true, testResults: 'target/surefire-reports/*.xml' }
+        always { junit allowEmptyResults: true, testResults: "${env.SERVICE_DIR}/target/surefire-reports/*.xml" }
       }
     }
 
@@ -149,24 +157,28 @@ pipeline {
       parallel {
         stage('Semgrep') {
           steps {
-            sh '''
-              "$VENV/semgrep" scan --config p/default --config p/java \
-                --exclude .m2 --exclude .tools \
-                --sarif --output reports/semgrep.sarif --error
-            '''
+            dir(env.SERVICE_DIR) {
+              sh '''
+                "$VENV/semgrep" scan --config p/default --config p/java \
+                  --exclude .m2 --exclude .tools \
+                  --sarif --output reports/semgrep.sarif --error
+              '''
+            }
           }
         }
         stage('SonarQube') {
           steps {
-            // 'sonarqube' = server name in Manage Jenkins → System → SonarQube servers
-            withSonarQubeEnv('sonarqube') {
-              script {
-                docker.image(env.BUILD_IMAGE).inside {
-                  sh '''
-                    $MVN sonar:sonar \
-                      -Dsonar.projectKey="$APP_NAME" \
-                      -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
-                  '''
+            dir(env.SERVICE_DIR) {
+              // 'sonarqube' = server name in Manage Jenkins → System → SonarQube servers
+              withSonarQubeEnv('sonarqube') {
+                script {
+                  docker.image(env.BUILD_IMAGE).inside('--network jenkins-network') {
+                    sh '''
+                      $MVN sonar:sonar \
+                        -Dsonar.projectKey="$APP_NAME" \
+                        -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
+                    '''
+                  }
                 }
               }
             }
@@ -178,9 +190,11 @@ pipeline {
     // 7 ───────────────────────────────────────────────────────────────────────
     stage('Quality Gate') {
       steps {
-        // Requires a SonarQube webhook → https://<jenkins>/sonarqube-webhook/
-        timeout(time: 10, unit: 'MINUTES') {
-          waitForQualityGate abortPipeline: true
+        dir(env.SERVICE_DIR) {
+          // Requires a SonarQube webhook → https://<jenkins>/sonarqube-webhook/
+          timeout(time: 10, unit: 'MINUTES') {
+            waitForQualityGate abortPipeline: true
+          }
         }
       }
     }
@@ -190,16 +204,18 @@ pipeline {
       parallel {
         stage('OWASP Dependency-Check') {
           steps {
-            withCredentials([string(credentialsId: 'nvd-api-key', variable: 'NVD_API_KEY')]) {
-              script {
-                docker.image(env.BUILD_IMAGE).inside {
-                  sh '''
-                    $MVN org.owasp:dependency-check-maven:10.0.4:check \
-                      -DnvdApiKey="$NVD_API_KEY" \
-                      -DfailBuildOnCVSS=7 \
-                      -Dformats=HTML,JSON,SARIF \
-                      -DoutputDirectory=reports
-                  '''
+            dir(env.SERVICE_DIR) {
+              withCredentials([string(credentialsId: 'nvd-api-key', variable: 'NVD_API_KEY')]) {
+                script {
+                  docker.image(env.BUILD_IMAGE).inside {
+                    sh '''
+                      $MVN org.owasp:dependency-check-maven:10.0.4:check \
+                        -DnvdApiKey="$NVD_API_KEY" \
+                        -DfailBuildOnCVSS=7 \
+                        -Dformats=HTML,JSON,SARIF \
+                        -DoutputDirectory=reports
+                    '''
+                  }
                 }
               }
             }
@@ -207,12 +223,14 @@ pipeline {
         }
         stage('Trivy FS') {
           steps {
-            sh '''
-              "$BIN/trivy" fs --scanners vuln --skip-dirs .m2,.tools \
-                --format sarif --output reports/trivy-fs.sarif .
-              "$BIN/trivy" fs --scanners vuln --skip-dirs .m2,.tools \
-                --severity HIGH,CRITICAL --exit-code 1 .
-            '''
+            dir(env.SERVICE_DIR) {
+              sh '''
+                "$BIN/trivy" fs --scanners vuln --skip-dirs .m2,.tools \
+                  --format sarif --output reports/trivy-fs.sarif .
+                "$BIN/trivy" fs --scanners vuln --skip-dirs .m2,.tools \
+                  --severity HIGH,CRITICAL --exit-code 1 .
+              '''
+            }
           }
         }
       }
@@ -221,39 +239,47 @@ pipeline {
     // 9 ───────────────────────────────────────────────────────────────────────
     stage('IaC Scan · Checkov') {
       steps {
-        sh '''
-          "$VENV/checkov" -d . --framework dockerfile kubernetes helm terraform \
-            --skip-path .m2 --skip-path .tools \
-            --output cli --output sarif --output-file-path console,reports --compact
-        '''
+        dir(env.SERVICE_DIR) {
+          sh '''
+            "$VENV/checkov" -d . --framework dockerfile kubernetes helm terraform \
+              --skip-path .m2 --skip-path .tools \
+              --output cli --output sarif --output-file-path console,reports --compact
+          '''
+        }
       }
     }
 
     // 10 ──────────────────────────────────────────────────────────────────────
     stage('Build Image') {
       steps {
-        sh 'docker build --pull -t "$IMAGE" --label org.opencontainers.image.revision="$GIT_COMMIT" .'
+        dir(env.SERVICE_DIR) {
+          sh 'docker build --pull -t "$IMAGE" --label org.opencontainers.image.revision="$GIT_COMMIT" .'
+        }
       }
     }
 
     // 11 ──────────────────────────────────────────────────────────────────────
     stage('Image Scan · Trivy') {
       steps {
-        sh '''
-          "$BIN/trivy" image --format sarif --output reports/trivy-image.sarif "$IMAGE"
-          "$BIN/trivy" image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
-        '''
+        dir(env.SERVICE_DIR) {
+          sh '''
+            "$BIN/trivy" image --format sarif --output reports/trivy-image.sarif "$IMAGE"
+            "$BIN/trivy" image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
+          '''
+        }
       }
     }
 
     // 12 ──────────────────────────────────────────────────────────────────────
     stage('SBOM · Syft') {
       steps {
-        sh '''
-          "$BIN/syft" "docker:$IMAGE" \
-            -o cyclonedx-json=reports/sbom.cdx.json \
-            -o spdx-json=reports/sbom.spdx.json
-        '''
+        dir(env.SERVICE_DIR) {
+          sh '''
+            "$BIN/syft" "docker:$IMAGE" \
+              -o cyclonedx-json=reports/sbom.cdx.json \
+              -o spdx-json=reports/sbom.spdx.json
+          '''
+        }
       }
     }
 
@@ -261,19 +287,21 @@ pipeline {
     stage('Push & Sign Image') {
       when { branch 'main' }
       steps {
-        withCredentials([
-          usernamePassword(credentialsId: 'registry-creds', usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS'),
-          file(credentialsId: 'cosign-key', variable: 'COSIGN_KEY'),
-          string(credentialsId: 'cosign-password', variable: 'COSIGN_PASSWORD')
-        ]) {
-          sh '''
-            echo "$REG_PASS" | docker login "${REGISTRY%%/*}" -u "$REG_USER" --password-stdin
-            docker push "$IMAGE"
-            DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE")
-            "$BIN/cosign" sign   --yes --key "$COSIGN_KEY" "$DIGEST"
-            "$BIN/cosign" attest --yes --key "$COSIGN_KEY" --type cyclonedx \
-              --predicate reports/sbom.cdx.json "$DIGEST"
-          '''
+        dir(env.SERVICE_DIR) {
+          withCredentials([
+            usernamePassword(credentialsId: 'registry-creds', usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS'),
+            file(credentialsId: 'cosign-key', variable: 'COSIGN_KEY'),
+            string(credentialsId: 'cosign-password', variable: 'COSIGN_PASSWORD')
+          ]) {
+            sh '''
+              echo "$REG_PASS" | docker login "${REGISTRY%%/*}" -u "$REG_USER" --password-stdin
+              docker push "$IMAGE"
+              DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE")
+              "$BIN/cosign" sign   --yes --key "$COSIGN_KEY" "$DIGEST"
+              "$BIN/cosign" attest --yes --key "$COSIGN_KEY" --type cyclonedx \
+                --predicate reports/sbom.cdx.json "$DIGEST"
+            '''
+          }
         }
       }
     }
@@ -282,11 +310,13 @@ pipeline {
     stage('Deploy · Staging') {
       when { branch 'main' }
       steps {
-        withCredentials([file(credentialsId: 'kubeconfig-staging', variable: 'KUBECONFIG')]) {
-          sh '''
-            "$BIN/kubectl" -n staging set image deployment/"$APP_NAME" app="$IMAGE"
-            "$BIN/kubectl" -n staging rollout status deployment/"$APP_NAME" --timeout=180s
-          '''
+        dir(env.SERVICE_DIR) {
+          withCredentials([file(credentialsId: 'kubeconfig-staging', variable: 'KUBECONFIG')]) {
+            sh '''
+              "$BIN/kubectl" -n staging set image deployment/"$APP_NAME" app="$IMAGE"
+              "$BIN/kubectl" -n staging rollout status deployment/"$APP_NAME" --timeout=180s
+            '''
+          }
         }
       }
     }
@@ -295,13 +325,15 @@ pipeline {
     stage('DAST · OWASP ZAP') {
       when { branch 'main' }
       steps {
-        // Run from the official container; -I = fail only on FAIL rules, not WARN
-        sh '''
-          chmod 777 reports
-          docker run --rm -v "$WORKSPACE/reports:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
-            zap-baseline.py -t "$STAGING_URL" -I \
-              -r zap-report.html -J zap-report.json -x zap-report.xml
-        '''
+        dir(env.SERVICE_DIR) {
+          // Run from the official container; -I = fail only on FAIL rules, not WARN
+          sh '''
+            chmod 777 reports
+            docker run --rm -v "$WORKSPACE/$SERVICE_DIR/reports:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+              zap-baseline.py -t "$STAGING_URL" -I \
+                -r zap-report.html -J zap-report.json -x zap-report.xml
+          '''
+        }
       }
     }
 
@@ -309,8 +341,10 @@ pipeline {
     stage('Approval') {
       when { branch 'main' }
       steps {
-        timeout(time: 1, unit: 'DAYS') {
-          input message: "Deploy ${IMAGE} to production?", ok: 'Deploy', submitter: 'release-managers'
+        dir(env.SERVICE_DIR) {
+          timeout(time: 1, unit: 'DAYS') {
+            input message: "Deploy ${IMAGE} to production?", ok: 'Deploy', submitter: 'release-managers'
+          }
         }
       }
     }
@@ -319,12 +353,14 @@ pipeline {
     stage('Deploy · Production') {
       when { branch 'main' }
       steps {
-        withCredentials([file(credentialsId: 'kubeconfig-prod', variable: 'KUBECONFIG')]) {
-          sh '''
-            "$BIN/cosign" verify --key cosign.pub "$IMAGE" >/dev/null   # only deploy signed images
-            "$BIN/kubectl" -n production set image deployment/"$APP_NAME" app="$IMAGE"
-            "$BIN/kubectl" -n production rollout status deployment/"$APP_NAME" --timeout=300s
-          '''
+        dir(env.SERVICE_DIR) {
+          withCredentials([file(credentialsId: 'kubeconfig-prod', variable: 'KUBECONFIG')]) {
+            sh '''
+              "$BIN/cosign" verify --key cosign.pub "$IMAGE" >/dev/null   # only deploy signed images
+              "$BIN/kubectl" -n production set image deployment/"$APP_NAME" app="$IMAGE"
+              "$BIN/kubectl" -n production rollout status deployment/"$APP_NAME" --timeout=300s
+            '''
+          }
         }
       }
     }
@@ -332,8 +368,8 @@ pipeline {
 
   post {
     always {
-      archiveArtifacts artifacts: 'reports/**', allowEmptyArchive: true
-      recordIssues enabledForFailure: true, tools: [sarif(pattern: 'reports/*.sarif')]
+      archiveArtifacts artifacts: "${env.SERVICE_DIR}/reports/**", allowEmptyArchive: true
+      recordIssues enabledForFailure: true, tools: [sarif(pattern: "${env.SERVICE_DIR}/reports/*.sarif")]
       sh 'docker rmi "$IMAGE" || true'
       cleanWs()
     }

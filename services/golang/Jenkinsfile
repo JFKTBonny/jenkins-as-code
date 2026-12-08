@@ -19,6 +19,8 @@ pipeline {
 
   environment {
     APP_NAME     = 'go-app'
+    // Monorepo: this service lives here; stages run inside it via dir()
+    SERVICE_DIR = 'services/golang'
     REGISTRY     = 'registry.example.com/team'
     IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
     STAGING_URL  = 'https://staging.example.com'
@@ -46,7 +48,7 @@ pipeline {
     stage('Checkout') {
       steps {
         checkout scm
-        sh 'mkdir -p reports'
+        sh 'mkdir -p "$SERVICE_DIR/reports"'
       }
     }
 
@@ -75,21 +77,25 @@ pipeline {
     // 3
     stage('Secrets Scan · Gitleaks') {
       steps {
-        sh '"$BIN/gitleaks" git --redact --exit-code 1 --report-format sarif --report-path reports/gitleaks.sarif .'
+        dir(env.SERVICE_DIR) {
+          sh '"$BIN/gitleaks" git --redact --exit-code 1 --report-format sarif --report-path reports/gitleaks.sarif .'
+        }
       }
     }
 
     // 4
     stage('Build') {
       steps {
-        script {
-          docker.image(env.BUILD_IMAGE).inside {
-            sh '''
-              go mod download
-              go mod verify          # checks module hashes against go.sum
-              go vet ./...
-              go build ./...
-            '''
+        dir(env.SERVICE_DIR) {
+          script {
+            docker.image(env.BUILD_IMAGE).inside {
+              sh '''
+                go mod download
+                go mod verify          # checks module hashes against go.sum
+                go vet ./...
+                go build ./...
+              '''
+            }
           }
         }
       }
@@ -98,19 +104,21 @@ pipeline {
     // 5
     stage('Unit Tests & Coverage') {
       steps {
-        script {
-          docker.image(env.BUILD_IMAGE).inside {
-            // Go-based tools are installed with `go install` (pin @vX.Y.Z in production)
-            sh '''
-              go install gotest.tools/gotestsum@latest
-              "$GOPATH/bin/gotestsum" --junitfile reports/go-test.xml -- \
-                -race -coverprofile=coverage.out ./...
-            '''
+        dir(env.SERVICE_DIR) {
+          script {
+            docker.image(env.BUILD_IMAGE).inside {
+              // Go-based tools are installed with `go install` (pin @vX.Y.Z in production)
+              sh '''
+                go install gotest.tools/gotestsum@latest
+                "$GOPATH/bin/gotestsum" --junitfile reports/go-test.xml -- \
+                  -race -coverprofile=coverage.out ./...
+              '''
+            }
           }
         }
       }
       post {
-        always { junit allowEmptyResults: true, testResults: 'reports/go-test.xml' }
+        always { junit allowEmptyResults: true, testResults: "${env.SERVICE_DIR}/reports/go-test.xml" }
       }
     }
 
@@ -119,36 +127,42 @@ pipeline {
       parallel {
         stage('Semgrep') {
           steps {
-            sh '''
-              "$VENV/semgrep" scan --config p/default --config p/golang \
-                --exclude .go --exclude .cache --exclude .tools \
-                --sarif --output reports/semgrep.sarif --error
-            '''
+            dir(env.SERVICE_DIR) {
+              sh '''
+                "$VENV/semgrep" scan --config p/default --config p/golang \
+                  --exclude .go --exclude .cache --exclude .tools \
+                  --sarif --output reports/semgrep.sarif --error
+              '''
+            }
           }
         }
         stage('gosec') {
           steps {
-            script {
-              docker.image(env.BUILD_IMAGE).inside {
-                sh '''
-                  go install github.com/securego/gosec/v2/cmd/gosec@latest
-                  "$GOPATH/bin/gosec" -exclude-dir=.go -exclude-dir=.tools \
-                    -fmt sarif -out reports/gosec.sarif -stdout ./...
-                '''
+            dir(env.SERVICE_DIR) {
+              script {
+                docker.image(env.BUILD_IMAGE).inside {
+                  sh '''
+                    go install github.com/securego/gosec/v2/cmd/gosec@latest
+                    "$GOPATH/bin/gosec" -exclude-dir=.go -exclude-dir=.tools \
+                      -fmt sarif -out reports/gosec.sarif -stdout ./...
+                  '''
+                }
               }
             }
           }
         }
         stage('SonarQube') {
           steps {
-            withSonarQubeEnv('sonarqube') {
-              // Sources, tests and coverage paths live in sonar-project.properties
-              sh '''
-                docker run --rm --user "$(id -u):$(id -g)" \
-                  -e SONAR_HOST_URL -e SONAR_TOKEN="$SONAR_AUTH_TOKEN" \
-                  -v "$WORKSPACE:/usr/src" -w /usr/src sonarsource/sonar-scanner-cli \
-                  -Dsonar.projectKey="$APP_NAME"
-              '''
+            dir(env.SERVICE_DIR) {
+              withSonarQubeEnv('sonarqube') {
+                // Sources, tests and coverage paths live in sonar-project.properties
+                sh '''
+                  docker run --rm --network jenkins-network --user "$(id -u):$(id -g)" \
+                    -e SONAR_HOST_URL -e SONAR_TOKEN="$SONAR_AUTH_TOKEN" \
+                    -v "$WORKSPACE/$SERVICE_DIR:/usr/src" -w /usr/src sonarsource/sonar-scanner-cli \
+                    -Dsonar.projectKey="$APP_NAME"
+                '''
+              }
             }
           }
         }
@@ -158,8 +172,10 @@ pipeline {
     // 7
     stage('Quality Gate') {
       steps {
-        timeout(time: 10, unit: 'MINUTES') {
-          waitForQualityGate abortPipeline: true
+        dir(env.SERVICE_DIR) {
+          timeout(time: 10, unit: 'MINUTES') {
+            waitForQualityGate abortPipeline: true
+          }
         }
       }
     }
@@ -169,25 +185,29 @@ pipeline {
       parallel {
         stage('govulncheck') {
           steps {
-            script {
-              docker.image(env.BUILD_IMAGE).inside {
-                // Reports only vulnerabilities reachable from your code
-                sh '''
-                  go install golang.org/x/vuln/cmd/govulncheck@latest
-                  "$GOPATH/bin/govulncheck" ./...
-                '''
+            dir(env.SERVICE_DIR) {
+              script {
+                docker.image(env.BUILD_IMAGE).inside {
+                  // Reports only vulnerabilities reachable from your code
+                  sh '''
+                    go install golang.org/x/vuln/cmd/govulncheck@latest
+                    "$GOPATH/bin/govulncheck" ./...
+                  '''
+                }
               }
             }
           }
         }
         stage('Trivy FS') {
           steps {
-            sh '''
-              "$BIN/trivy" fs --scanners vuln --skip-dirs .go,.cache,.tools \
-                --format sarif --output reports/trivy-fs.sarif .
-              "$BIN/trivy" fs --scanners vuln --skip-dirs .go,.cache,.tools \
-                --severity HIGH,CRITICAL --exit-code 1 .
-            '''
+            dir(env.SERVICE_DIR) {
+              sh '''
+                "$BIN/trivy" fs --scanners vuln --skip-dirs .go,.cache,.tools \
+                  --format sarif --output reports/trivy-fs.sarif .
+                "$BIN/trivy" fs --scanners vuln --skip-dirs .go,.cache,.tools \
+                  --severity HIGH,CRITICAL --exit-code 1 .
+              '''
+            }
           }
         }
       }
@@ -196,35 +216,43 @@ pipeline {
     // 9
     stage('IaC Scan · Checkov') {
       steps {
-        sh '''
-          "$VENV/checkov" -d . --framework dockerfile kubernetes helm terraform \
-            --skip-path .go --skip-path .tools \
-            --output cli --output sarif --output-file-path console,reports --compact
-        '''
+        dir(env.SERVICE_DIR) {
+          sh '''
+            "$VENV/checkov" -d . --framework dockerfile kubernetes helm terraform \
+              --skip-path .go --skip-path .tools \
+              --output cli --output sarif --output-file-path console,reports --compact
+          '''
+        }
       }
     }
 
     // 10
     stage('Build Image') {
       steps {
-        sh 'docker build --pull -t "$IMAGE" --label org.opencontainers.image.revision="$GIT_COMMIT" .'
+        dir(env.SERVICE_DIR) {
+          sh 'docker build --pull -t "$IMAGE" --label org.opencontainers.image.revision="$GIT_COMMIT" .'
+        }
       }
     }
 
     // 11
     stage('Image Scan · Trivy') {
       steps {
-        sh '''
-          "$BIN/trivy" image --format sarif --output reports/trivy-image.sarif "$IMAGE"
-          "$BIN/trivy" image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
-        '''
+        dir(env.SERVICE_DIR) {
+          sh '''
+            "$BIN/trivy" image --format sarif --output reports/trivy-image.sarif "$IMAGE"
+            "$BIN/trivy" image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
+          '''
+        }
       }
     }
 
     // 12
     stage('SBOM · Syft') {
       steps {
-        sh '"$BIN/syft" "docker:$IMAGE" -o cyclonedx-json=reports/sbom.cdx.json -o spdx-json=reports/sbom.spdx.json'
+        dir(env.SERVICE_DIR) {
+          sh '"$BIN/syft" "docker:$IMAGE" -o cyclonedx-json=reports/sbom.cdx.json -o spdx-json=reports/sbom.spdx.json'
+        }
       }
     }
 
@@ -232,18 +260,20 @@ pipeline {
     stage('Push & Sign Image') {
       when { branch 'main' }
       steps {
-        withCredentials([
-          usernamePassword(credentialsId: 'registry-creds', usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS'),
-          file(credentialsId: 'cosign-key', variable: 'COSIGN_KEY'),
-          string(credentialsId: 'cosign-password', variable: 'COSIGN_PASSWORD')
-        ]) {
-          sh '''
-            echo "$REG_PASS" | docker login "${REGISTRY%%/*}" -u "$REG_USER" --password-stdin
-            docker push "$IMAGE"
-            DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE")
-            "$BIN/cosign" sign   --yes --key "$COSIGN_KEY" "$DIGEST"
-            "$BIN/cosign" attest --yes --key "$COSIGN_KEY" --type cyclonedx --predicate reports/sbom.cdx.json "$DIGEST"
-          '''
+        dir(env.SERVICE_DIR) {
+          withCredentials([
+            usernamePassword(credentialsId: 'registry-creds', usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS'),
+            file(credentialsId: 'cosign-key', variable: 'COSIGN_KEY'),
+            string(credentialsId: 'cosign-password', variable: 'COSIGN_PASSWORD')
+          ]) {
+            sh '''
+              echo "$REG_PASS" | docker login "${REGISTRY%%/*}" -u "$REG_USER" --password-stdin
+              docker push "$IMAGE"
+              DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE")
+              "$BIN/cosign" sign   --yes --key "$COSIGN_KEY" "$DIGEST"
+              "$BIN/cosign" attest --yes --key "$COSIGN_KEY" --type cyclonedx --predicate reports/sbom.cdx.json "$DIGEST"
+            '''
+          }
         }
       }
     }
@@ -252,11 +282,13 @@ pipeline {
     stage('Deploy · Staging') {
       when { branch 'main' }
       steps {
-        withCredentials([file(credentialsId: 'kubeconfig-staging', variable: 'KUBECONFIG')]) {
-          sh '''
-            "$BIN/kubectl" -n staging set image deployment/"$APP_NAME" app="$IMAGE"
-            "$BIN/kubectl" -n staging rollout status deployment/"$APP_NAME" --timeout=180s
-          '''
+        dir(env.SERVICE_DIR) {
+          withCredentials([file(credentialsId: 'kubeconfig-staging', variable: 'KUBECONFIG')]) {
+            sh '''
+              "$BIN/kubectl" -n staging set image deployment/"$APP_NAME" app="$IMAGE"
+              "$BIN/kubectl" -n staging rollout status deployment/"$APP_NAME" --timeout=180s
+            '''
+          }
         }
       }
     }
@@ -265,11 +297,13 @@ pipeline {
     stage('DAST · OWASP ZAP') {
       when { branch 'main' }
       steps {
-        sh '''
-          chmod 777 reports
-          docker run --rm -v "$WORKSPACE/reports:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
-            zap-baseline.py -t "$STAGING_URL" -I -r zap-report.html -J zap-report.json -x zap-report.xml
-        '''
+        dir(env.SERVICE_DIR) {
+          sh '''
+            chmod 777 reports
+            docker run --rm -v "$WORKSPACE/$SERVICE_DIR/reports:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+              zap-baseline.py -t "$STAGING_URL" -I -r zap-report.html -J zap-report.json -x zap-report.xml
+          '''
+        }
       }
     }
 
@@ -277,8 +311,10 @@ pipeline {
     stage('Approval') {
       when { branch 'main' }
       steps {
-        timeout(time: 1, unit: 'DAYS') {
-          input message: "Deploy ${IMAGE} to production?", ok: 'Deploy', submitter: 'release-managers'
+        dir(env.SERVICE_DIR) {
+          timeout(time: 1, unit: 'DAYS') {
+            input message: "Deploy ${IMAGE} to production?", ok: 'Deploy', submitter: 'release-managers'
+          }
         }
       }
     }
@@ -287,12 +323,14 @@ pipeline {
     stage('Deploy · Production') {
       when { branch 'main' }
       steps {
-        withCredentials([file(credentialsId: 'kubeconfig-prod', variable: 'KUBECONFIG')]) {
-          sh '''
-            "$BIN/cosign" verify --key cosign.pub "$IMAGE" >/dev/null
-            "$BIN/kubectl" -n production set image deployment/"$APP_NAME" app="$IMAGE"
-            "$BIN/kubectl" -n production rollout status deployment/"$APP_NAME" --timeout=300s
-          '''
+        dir(env.SERVICE_DIR) {
+          withCredentials([file(credentialsId: 'kubeconfig-prod', variable: 'KUBECONFIG')]) {
+            sh '''
+              "$BIN/cosign" verify --key cosign.pub "$IMAGE" >/dev/null
+              "$BIN/kubectl" -n production set image deployment/"$APP_NAME" app="$IMAGE"
+              "$BIN/kubectl" -n production rollout status deployment/"$APP_NAME" --timeout=300s
+            '''
+          }
         }
       }
     }
@@ -300,8 +338,8 @@ pipeline {
 
   post {
     always {
-      archiveArtifacts artifacts: 'reports/**', allowEmptyArchive: true
-      recordIssues enabledForFailure: true, tools: [sarif(pattern: 'reports/*.sarif')]
+      archiveArtifacts artifacts: "${env.SERVICE_DIR}/reports/**", allowEmptyArchive: true
+      recordIssues enabledForFailure: true, tools: [sarif(pattern: "${env.SERVICE_DIR}/reports/*.sarif")]
       sh 'docker rmi "$IMAGE" || true'
       cleanWs()
     }
