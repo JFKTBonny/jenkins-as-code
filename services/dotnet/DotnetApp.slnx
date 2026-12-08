@@ -1,8 +1,0 @@
-<Solution>
-  <Folder Name="/src/">
-    <Project Path="src/DotnetApp/DotnetApp.csproj" />
-  </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/DotnetApp.Tests/DotnetApp.Tests.csproj" />
-  </Folder>
-</Solution>
