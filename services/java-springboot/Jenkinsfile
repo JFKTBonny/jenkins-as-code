@@ -176,7 +176,7 @@ pipeline {
                 script {
                   docker.image(env.BUILD_IMAGE).inside('--network jenkins-network') {
                     sh '''
-                      $MVN sonar:sonar \
+                      $MVN org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar \
                         -Dsonar.projectKey="$APP_NAME" \
                         -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
                     '''
@@ -211,7 +211,10 @@ pipeline {
                 script {
                   docker.image(env.BUILD_IMAGE).inside {
                     sh '''
-                      $MVN org.owasp:dependency-check-maven:10.0.4:check \
+                      # NVD data cached outside the workspace (cleanWs would delete it):
+                      # <agent root>/cache is on the host through the agent's bind mount
+                      $MVN org.owasp:dependency-check-maven:13.0.0:check \
+                        -DdataDirectory="$WORKSPACE/../../cache/dependency-check" \
                         -DnvdApiKey="$NVD_API_KEY" \
                         -DfailBuildOnCVSS=7 \
                         -Dformats=HTML,JSON,SARIF \

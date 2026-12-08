@@ -5,6 +5,10 @@ const helmet = require('helmet');
 const { TaskStore, MAX_TITLE_LENGTH } = require('./taskStore');
 
 function createApp(store = new TaskStore()) {
+  // Stateless JSON API: no cookies or sessions, and only application/json
+  // bodies are parsed (cross-site browsers need a CORS preflight for that),
+  // so there is no ambient credential for CSRF to abuse.
+  // nosemgrep: javascript.express.security.audit.express-check-csurf-middleware-usage.express-check-csurf-middleware-usage
   const app = express();
 
   // Security headers (CSP, X-Content-Type-Options, X-Frame-Options, ...) and no X-Powered-By
