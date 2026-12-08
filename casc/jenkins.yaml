@@ -53,8 +53,5 @@ credentials:
               description: "GitHub Branch Source authentication"
 
 jobs:
-  - file: /var/jenkins_home/jobdsl/agent-docker-builder-test.groovy
-  - file: /var/jenkins_home/jobdsl/java-agent-test.groovy
-  - file: /var/jenkins_home/jobdsl/node-agent-test.groovy
-  - file: /var/jenkins_home/jobdsl/python-agent-test.groovy
+  - file: /var/jenkins_home/jobdsl/agent-tests.groovy
   - file: /var/jenkins_home/jobdsl/jenkins-as-code-multibranch.groovy

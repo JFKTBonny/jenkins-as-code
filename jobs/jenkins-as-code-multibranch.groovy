@@ -11,10 +11,9 @@ multibranchPipelineJob('jenkins-as-code-multibranch') {
                     repositoryUrl('https://github.com/JFKTBonny/jenkins-as-code')
                     configuredByUrl(false)
 
-
                     traits {
                         gitHubBranchDiscovery {
-                            strategyId(3)
+                            strategyId(1)  // exclude branches that are also filed as PRs
                         }
                         gitHubPullRequestDiscovery {
                             strategyId(2)
@@ -40,7 +39,7 @@ multibranchPipelineJob('jenkins-as-code-multibranch') {
 
     triggers {
         periodicFolderTrigger {
-            interval('1m')
+            interval('15m')  // fallback only: webhooks trigger builds
         }
     }
 }
