@@ -28,7 +28,7 @@ pipeline {
   options {
     timestamps()
     timeout(time: 90, unit: 'MINUTES')
-    buildDiscarder(logRotator(numToKeepStr: '20'))
+    buildDiscarder(logRotator(numToKeepStr: '3'))
     disableConcurrentBuilds()
   }
 
@@ -215,6 +215,9 @@ pipeline {
                       # <agent root>/cache is on the host through the agent's bind mount.
                       # The NVD key is optional: without one the first download is slow
                       # (NVD rate limit), and an empty -DnvdApiKey is rejected as invalid.
+                      # dependency-check also reads NVD_API_KEY from the environment,
+                      # and rejects it when empty
+                      [ -n "${NVD_API_KEY:-}" ] || unset NVD_API_KEY
                       $MVN org.owasp:dependency-check-maven:13.0.0:check \
                         -DdataDirectory="$WORKSPACE/../../cache/dependency-check" \
                         ${NVD_API_KEY:+-DnvdApiKey="$NVD_API_KEY"} \
@@ -232,9 +235,15 @@ pipeline {
           steps {
             dir(env.SERVICE_DIR) {
               sh '''
-                "$BIN/trivy" fs --scanners vuln --skip-dirs .m2,.tools \
+                # Resolve POMs from the build's local repository (.m2), offline:
+                # online lookups get this IP rate-limited (HTTP 429) by Maven Central
+                mkdir -p .trivy-home/.m2
+                printf '<settings><localRepository>%s/.m2</localRepository><offline>true</offline></settings>\\n' "$PWD" \
+                  > .trivy-home/.m2/settings.xml
+                export HOME="$PWD/.trivy-home"
+                "$BIN/trivy" fs --scanners vuln --skip-dirs .m2,.tools,.trivy-home \
                   --format sarif --output reports/trivy-fs.sarif .
-                "$BIN/trivy" fs --scanners vuln --skip-dirs .m2,.tools \
+                "$BIN/trivy" fs --scanners vuln --skip-dirs .m2,.tools,.trivy-home \
                   --severity HIGH,CRITICAL --exit-code 1 .
               '''
             }
