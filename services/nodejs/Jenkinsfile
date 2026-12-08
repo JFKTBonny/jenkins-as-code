@@ -29,9 +29,9 @@ pipeline {
     BIN   = "${WORKSPACE}/.tools/bin"
     VENV  = "${WORKSPACE}/.tools/venv/bin"
 
-    GITLEAKS_VERSION = '8.21.2'
-    TRIVY_VERSION    = '0.56.2'
-    SYFT_VERSION     = '1.14.0'
+    GITLEAKS_VERSION = '8.30.1'
+    TRIVY_VERSION    = '0.77.0'
+    SYFT_VERSION     = '1.57.2'
     COSIGN_VERSION   = '2.4.1'
     KUBECTL_VERSION  = '1.31.1'
 
@@ -60,11 +60,11 @@ pipeline {
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
             | tar -xz -C "$BIN" gitleaks
           # Trivy
-          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-            | sh -s -- -b "$BIN" "v${TRIVY_VERSION}"
+          curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+            | tar -xz -C "$BIN" trivy
           # Syft
-          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
-            | sh -s -- -b "$BIN" "v${SYFT_VERSION}"
+          curl -sSfL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
+            | tar -xz -C "$BIN" syft
           # Cosign
           curl -sSfL -o "$BIN/cosign" "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
           chmod +x "$BIN/cosign"
