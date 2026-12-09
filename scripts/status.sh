@@ -57,6 +57,25 @@ else
     exit 1
 fi
 
+# Disk: warn early, the host runs Jenkins, SonarQube, agents and their caches
+DISK_WARN_PERCENT=85
+disk_used=$(df --output=pcent "$PROJECT_DIR" | tail -1 | tr -dc '0-9')
+disk_free=$(df -h --output=avail "$PROJECT_DIR" | tail -1 | tr -d ' ')
+if (( disk_used >= DISK_WARN_PERCENT )); then
+    log "WARNING: disk ${disk_used}% used (${disk_free} free), limit ${DISK_WARN_PERCENT}%."
+else
+    log "Disk: ${disk_used}% used (${disk_free} free)."
+fi
+
+# Workspaces that a background cleanWs never finished deleting
+agent_workdir=$(sed -n 's/^DOCKER_AGENT_WORKDIR=//p' .env 2>/dev/null || true)
+if [[ -n "$agent_workdir" && -d "$agent_workdir/workspace" ]]; then
+    leftovers=$(find "$agent_workdir/workspace" -maxdepth 1 -name '*_ws-cleanup_*' | wc -l)
+    if (( leftovers > 0 )); then
+        log "WARNING: $leftovers leftover *_ws-cleanup_* folder(s) in $agent_workdir/workspace."
+    fi
+fi
+
 log "Jenkins is operational."
 
 docker compose ps

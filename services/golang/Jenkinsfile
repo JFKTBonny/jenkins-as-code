@@ -326,7 +326,10 @@ pipeline {
       archiveArtifacts artifacts: "${env.SERVICE_DIR}/reports/**", allowEmptyArchive: true
       recordIssues enabledForFailure: true, tools: [sarif(pattern: "${env.SERVICE_DIR}/reports/*.sarif")]
       sh 'docker rmi "$IMAGE" || true'
-      cleanWs()
+      // Delete now, not in the background: the agent container is removed
+      // right after the build, which left renamed *_ws-cleanup_* copies
+      // (~47 GB) in the host-mounted workspace folder
+      cleanWs(disableDeferredWipeout: true, deleteDirs: true)
     }
   }
 }

@@ -126,7 +126,7 @@ Items found during phases 1–5. Each one is small and gets its own branch.
 | **Pin the Jenkins base image** (`jenkins/jenkins:<version>-lts-jdk21`, ideally by digest) | `lts-jdk21` moves while plugins are pinned: one day a rebuild breaks startup | `Dockerfile` names an exact version; an upgrade is a reviewed PR |
 | **Plugin/core update routine** | pinned versions go stale and collect CVEs | a documented monthly check (Jenkins security advisories + plugin update), tested on a branch |
 | **Restore test** | `backup.sh` exists, but a backup is unproven until restored | backup restored into a fresh volume; Jenkins starts with jobs and credentials; steps written in `docs/backup-and-restore.md` |
-| **Disk housekeeping** | disk is 84 % used; images, the Trivy cache (~3.4 GB) and SonarQube data grow | scheduled `docker image prune` / builder prune; alert or check in `status.sh` above 85 % |
+| **Disk housekeeping** | disk is 84 % used; images, the Trivy cache (~3.4 GB) and SonarQube data grow; failed background `cleanWs` left ~47 GB | ✅ `cleanWs` deletes synchronously and `status.sh` warns at 85 % (branch `fix/workspace-cleanup`); still open: scheduled `docker image prune` / builder prune |
 | **Base-image refresh** | runtime images lag behind security updates (glibc CVE hit dotnet and java) | a weekly scheduled build of the five services, so the Trivy gate catches new CVEs before a release does |
 | **Multibranch discovery for `develop`** | `strategyId(1)` hides `develop` while a `develop → main` PR is open | decision taken (strategy 3, or a separate source for `develop`/`main`) before the next promotion PR |
 | **Second approver for `main`** | `main` needs real two-person review | a second account or collaborator exists; promotion PR approved by them |
