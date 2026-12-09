@@ -25,6 +25,11 @@ pipeline {
     IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
     STAGING_URL  = 'https://staging.example.com'
 
+    // Trivy's vulnerability DB (~150 MB) lives on the host, under the agent
+    // root's bind mount (like dependency-check's): downloaded once, refreshed
+    // when stale. Fresh per-build downloads stalled and failed dotnet #13.
+    TRIVY_CACHE_DIR = "${WORKSPACE}/../../cache/trivy"
+
     // mcr.microsoft.com/dotnet/sdk:10.0 + pinned dotnet-sonarscanner (agents/build/dotnet)
     BUILD_IMAGE   = 'santonix/ci-dotnet:local'
     // Writable homes/caches for the container (runs as the Jenkins UID)

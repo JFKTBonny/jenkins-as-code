@@ -25,6 +25,11 @@ pipeline {
     IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
     STAGING_URL  = 'https://staging.example.com'
 
+    // Trivy's vulnerability DB (~150 MB) lives on the host, under the agent
+    // root's bind mount (like dependency-check's): downloaded once, refreshed
+    // when stale. Fresh per-build downloads stalled and failed dotnet #13.
+    TRIVY_CACHE_DIR = "${WORKSPACE}/../../cache/trivy"
+
     // golang:1.26-bookworm + pinned gotestsum, gosec, govulncheck (agents/build/golang)
     BUILD_IMAGE = 'santonix/ci-golang:local'
     // Writable Go paths for the container (runs as the Jenkins UID)

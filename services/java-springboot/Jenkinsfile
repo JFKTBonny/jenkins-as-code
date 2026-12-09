@@ -40,6 +40,11 @@ pipeline {
     IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
     STAGING_URL  = 'https://staging.example.com'
 
+    // Trivy's vulnerability DB (~150 MB) lives on the host, under the agent
+    // root's bind mount (like dependency-check's): downloaded once, refreshed
+    // when stale. Fresh per-build downloads stalled and failed dotnet #13.
+    TRIVY_CACHE_DIR = "${WORKSPACE}/../../cache/trivy"
+
     // Language toolchain: pulled as a container, so nothing is installed on the agent
     BUILD_IMAGE = 'maven:3.9-eclipse-temurin-21'
     MVN         = 'mvn -B -ntp -Dmaven.repo.local=.m2'

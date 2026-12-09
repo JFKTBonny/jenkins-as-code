@@ -313,6 +313,8 @@ semgrep, gitleaks, trivy) and pushed as its own commit.
 | 9 | All pipelines: checkov "Is a directory: reports" | checkov output path is now a file | `reports/checkov.sarif` (`f9beb77`) |
 | 10 | java: Trivy FS HTTP 429 from Maven Central | trivy fetched parent POMs online and the IP got rate-limited | offline scan using the build's `.m2` through a generated `settings.xml` (`764c95c`) |
 | 11 | java: 29 HIGH/CRITICAL in dependencies | Spring Boot 3.5.6; even 3.5.16 kept 13, and the spring-webmvc CRITICAL is fixed only in Spring 7 | **Spring Boot 4.2.0** (`starter-webmvc`, `starter-webmvc-test`); tests green, 0 HIGH/CRITICAL in code and image (`764c95c`) |
+| 12 | dotnet #12: Trivy image, glibc CVE-2026-136270 (HIGH) | `aspnet:10.0` lags behind Ubuntu security updates | `apt-get upgrade` in the runtime stage, as for python (`bbf516a`) |
+| 13 | dotnet #13: Trivy FS "failed to download vulnerability DB" | every fresh agent downloaded the ~150 MB DB; under parallel builds it stalled | `TRIVY_CACHE_DIR` on the host (`<agent root>/cache/trivy`), shared by builds; tested with 3 concurrent scans |
 
 No check was switched off. Every gate still enforces its threshold.
 

@@ -25,6 +25,11 @@ pipeline {
     IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
     STAGING_URL  = 'https://staging.example.com'
 
+    // Trivy's vulnerability DB (~150 MB) lives on the host, under the agent
+    // root's bind mount (like dependency-check's): downloaded once, refreshed
+    // when stale. Fresh per-build downloads stalled and failed dotnet #13.
+    TRIVY_CACHE_DIR = "${WORKSPACE}/../../cache/trivy"
+
     // Node toolchain from container (alternative: NodeJS plugin → `tools { nodejs 'Node-24' }`)
     BUILD_IMAGE      = 'node:24-bookworm'
     NPM_CONFIG_CACHE = "${WORKSPACE}/.npm"   // container runs as Jenkins UID; keep caches writable
