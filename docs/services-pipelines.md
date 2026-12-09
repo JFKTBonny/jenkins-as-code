@@ -45,11 +45,15 @@ flowchart LR
 
 - **Nothing runs on the controller.** Every build runs in a fresh agent
   container that the Docker cloud starts for the build and removes after it.
-- **Build and test steps run in language containers** (`docker.image(...).inside`).
+- **Build and test steps run in build images** (`docker.image(...).inside`):
+  the upstream language image, or for golang, python and dotnet a local image
+  from `agents/build/` that adds that language's scanners (section 4.4).
   The agent starts them through the host's Docker socket, so they are
   *siblings* of the agent on the host, not nested inside it.
-- **Security tools** (gitleaks, trivy, syft, semgrep, checkov) are downloaded
-  into the workspace by each build and run inside the agent container.
+- **Security tools** (gitleaks, trivy, syft, cosign, kubectl, semgrep,
+  checkov) are baked into the agent image at pinned versions and run inside
+  the agent container. A build downloads no tools, only data (Semgrep rules,
+  the Trivy DB, dependencies).
 - **SonarQube** is a long-running compose service. Its database sits on an
   internal network that nothing else uses.
 
@@ -93,13 +97,20 @@ Applied with `docker compose up -d --build jenkins`.
 Based on `jenkins/inbound-agent:latest-jdk21`, it adds:
 
 - `docker-ce-cli` and `docker-buildx-plugin`: to start build containers and build images
-- `curl`, `tar`, `git`: to download the security tools and run gitleaks
-- `python3` and `python3-venv`: semgrep and checkov run from a venv
+- `git`: gitleaks reads the history
+- gitleaks, trivy, syft, cosign and kubectl in `/usr/local/bin`, each pinned
+  by an `ARG` and checked against its release's checksum file
+- semgrep and checkov, pinned, each in its own venv (`/opt/semgrep`,
+  `/opt/checkov`) linked onto the `PATH`
+- a last `RUN` that starts every tool, so a broken version fails the image
+  build instead of a pipeline
+
+Stage 2 of every Jenkinsfile (*Security Tools*) only prints the versions.
 
 The image is built locally like the other agents (the cloud uses `PULL_NEVER`):
 
 ```bash
-docker build -t santonix/jenkins-agent-devsecops:local agents/devsecops
+scripts/build-agent-images.sh devsecops
 ```
 
 ### 4.2 Docker cloud template: `casc/docker-cloud.yaml`
@@ -133,6 +144,38 @@ flowchart TB
 The host folder `/home/bonny/jenkins-agent-work` belongs to uid 1000, the same
 uid as the agent's `jenkins` user. It also holds `cache/dependency-check`, the
 NVD database, which therefore survives `cleanWs`.
+
+---
+
+### 4.4 Build images: `agents/build/<lang>/Dockerfile`
+
+Tools that must run next to the language toolchain are baked into a build
+image instead of being installed on every run. Each is the upstream image
+plus pinned tools:
+
+| Image | Based on | Adds | Used for |
+|---|---|---|---|
+| `santonix/ci-golang:local` | `golang:1.26-bookworm` | gotestsum, gosec, govulncheck (in `/usr/local/bin`, outside the workspace `GOPATH`) | tests, SAST, SCA |
+| `santonix/ci-python:local` | `python:3.13-slim` | pytest + pytest-cov (system site-packages); bandit and pip-audit (own venvs) | tests, SAST, SCA |
+| `santonix/ci-dotnet:local` | `mcr.microsoft.com/dotnet/sdk:10.0` | dotnet-sonarscanner in `/opt/dotnet-tools` (on the `PATH`; `DOTNET_CLI_HOME` points at the workspace) | SonarQube |
+
+java (`maven:3.9-eclipse-temurin-21`) and nodejs (`node:24-bookworm`) keep
+the upstream image: their scanners are Maven plugins or project
+dependencies, and SonarQube for nodejs, golang and python runs in the
+`sonarsource/sonar-scanner-cli` container.
+
+python creates the project venv with `--system-site-packages` and runs
+`python -m pytest`: the image's `pytest` script would use the system
+interpreter and not see the project's packages.
+
+`docker.image(...).inside` pulls an image only when it is missing, and these
+`:local` tags exist nowhere else, so build them on the Docker host before the
+first run and after editing a Dockerfile:
+
+```bash
+scripts/build-agent-images.sh            # all four
+scripts/build-agent-images.sh python     # one
+```
 
 ---
 
@@ -243,6 +286,7 @@ Here every service lives in `services/<app>`.
 | Tool versions: gitleaks 8.30.1, trivy 0.77.0, syft 1.57.2, from release tarballs | trivy 0.56.2 had been removed from GitHub; piping `install.sh` from `main` was a supply-chain risk |
 | checkov `--output-file-path console,reports/checkov.sarif` | newer checkov expects a file, not a folder |
 | `buildDiscarder` keeps 3 builds | requested retention |
+| *Install Security Tools* replaced by *Security Tools* (version print); `$BIN/`, `$VENV/`, `go install`, `pip install` of scanners and `dotnet tool install` removed | tools are baked into the agent and build images (sections 4.1, 4.4) |
 
 All five files pass Jenkins' declarative linter
 (`/pipeline-model-converter/validate`).
@@ -311,8 +355,8 @@ Known limitations, as decisions for later:
 # SonarQube UI (local only): http://127.0.0.1:9000  user: admin
 grep '^SONAR_ADMIN_PASSWORD=' .env
 
-# Rebuild the agent image after editing agents/devsecops/Dockerfile
-docker build -t santonix/jenkins-agent-devsecops:local agents/devsecops
+# Rebuild the agent and build images after editing agents/devsecops or agents/build
+scripts/build-agent-images.sh
 
 # Apply .env, CasC or plugin changes
 docker compose up -d --build jenkins

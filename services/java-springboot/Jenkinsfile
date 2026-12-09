@@ -3,7 +3,7 @@
 // -----------------------------------------------------------------------------
 // Stage map (identical across all framework Jenkinsfiles in this set):
 //   1  Checkout                 git
-//   2  Install Security Tools   Gitleaks, Trivy, Syft, Cosign, kubectl, Semgrep, Checkov
+//   2  Security Tools           print versions (tools baked into the agent image)
 //   3  Secrets Scan             Gitleaks
 //   4  Build                    Maven (in maven container)
 //   5  Unit Tests & Coverage    Maven Surefire + JaCoCo
@@ -22,7 +22,7 @@
 // =============================================================================
 
 pipeline {
-  // Agent needs: docker, git, curl, tar, python3 (+ python3-venv)
+  // Agent image: agents/devsecops (Docker CLI + every security tool, pinned)
   agent { label 'docker' }
 
   options {
@@ -40,18 +40,6 @@ pipeline {
     IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
     STAGING_URL  = 'https://staging.example.com'
 
-    // Where security tools are installed (inside the workspace, no root needed)
-    TOOLS = "${WORKSPACE}/.tools"
-    BIN   = "${WORKSPACE}/.tools/bin"
-    VENV  = "${WORKSPACE}/.tools/venv/bin"
-
-    // Pinned tool versions — bump deliberately, never use "latest" in CI
-    GITLEAKS_VERSION = '8.30.1'
-    TRIVY_VERSION    = '0.77.0'
-    SYFT_VERSION     = '1.57.2'
-    COSIGN_VERSION   = '2.4.1'
-    KUBECTL_VERSION  = '1.31.1'
-
     // Language toolchain: pulled as a container, so nothing is installed on the agent
     BUILD_IMAGE = 'maven:3.9-eclipse-temurin-21'
     MVN         = 'mvn -B -ntp -Dmaven.repo.local=.m2'
@@ -67,42 +55,14 @@ pipeline {
       }
     }
 
-    // 2 ───────────────────────────────────────────────────────────────────────
-    stage('Install Security Tools') {
+    // 2
+    stage('Security Tools') {
       steps {
+        // Baked into the agent image (agents/devsecops/Dockerfile) at pinned
+        // versions; nothing is downloaded here. Versions go to the build log.
         sh '''
-          set -eu
-          mkdir -p "$BIN"
-
-          # Gitleaks — secrets scanner (static binary from GitHub releases)
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | tar -xz -C "$BIN" gitleaks
-
-          # Trivy — SCA / container image scanner (official install script)
-          curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
-            | tar -xz -C "$BIN" trivy
-
-          # Syft — SBOM generator (official install script)
-          curl -sSfL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
-            | tar -xz -C "$BIN" syft
-
-          # Cosign — container image signing
-          curl -sSfL -o "$BIN/cosign" \
-            "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
-          chmod +x "$BIN/cosign"
-
-          # kubectl — Kubernetes deployments
-          curl -sSfL -o "$BIN/kubectl" \
-            "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
-          chmod +x "$BIN/kubectl"
-
-          # Semgrep (SAST) + Checkov (IaC) — Python packages in an isolated venv
-          # (pin exact versions via a requirements file in production)
-          python3 -m venv "$TOOLS/venv"
-          "$VENV/pip" install -q --upgrade pip semgrep checkov
-
-          "$BIN/gitleaks" version; "$BIN/trivy" --version; "$BIN/syft" version
-          "$VENV/semgrep" --version; "$VENV/checkov" --version
+          gitleaks version; trivy --version; syft version; cosign version
+          kubectl version --client; semgrep --version; checkov --version
         '''
       }
     }
@@ -114,7 +74,7 @@ pipeline {
       steps {
         dir(env.SERVICE_DIR) {
           // Scans git history; fails the build if any secret is found
-          sh '"$BIN/gitleaks" git --redact --exit-code 1 --log-opts="-- ." --report-format sarif --report-path reports/gitleaks.sarif .'
+          sh 'gitleaks git --redact --exit-code 1 --log-opts="-- ." --report-format sarif --report-path reports/gitleaks.sarif .'
         }
       }
     }
@@ -161,8 +121,8 @@ pipeline {
           steps {
             dir(env.SERVICE_DIR) {
               sh '''
-                "$VENV/semgrep" scan --config p/default --config p/java \
-                  --exclude .m2 --exclude .tools \
+                semgrep scan --config p/default --config p/java \
+                  --exclude .m2 \
                   --sarif --output reports/semgrep.sarif --error
               '''
             }
@@ -241,9 +201,9 @@ pipeline {
                 printf '<settings><localRepository>%s/.m2</localRepository><offline>true</offline></settings>\\n' "$PWD" \
                   > .trivy-home/.m2/settings.xml
                 export HOME="$PWD/.trivy-home"
-                "$BIN/trivy" fs --scanners vuln --skip-dirs .m2,.tools,.trivy-home \
+                trivy fs --scanners vuln --skip-dirs .m2,.trivy-home \
                   --format sarif --output reports/trivy-fs.sarif .
-                "$BIN/trivy" fs --scanners vuln --skip-dirs .m2,.tools,.trivy-home \
+                trivy fs --scanners vuln --skip-dirs .m2,.trivy-home \
                   --severity HIGH,CRITICAL --exit-code 1 .
               '''
             }
@@ -257,8 +217,8 @@ pipeline {
       steps {
         dir(env.SERVICE_DIR) {
           sh '''
-            "$VENV/checkov" -d . --framework dockerfile kubernetes helm terraform \
-              --skip-path .m2 --skip-path .tools \
+            checkov -d . --framework dockerfile kubernetes helm terraform \
+              --skip-path .m2 \
               --output cli --output sarif --output-file-path console,reports/checkov.sarif --compact
           '''
         }
@@ -279,8 +239,8 @@ pipeline {
       steps {
         dir(env.SERVICE_DIR) {
           sh '''
-            "$BIN/trivy" image --format sarif --output reports/trivy-image.sarif "$IMAGE"
-            "$BIN/trivy" image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
+            trivy image --format sarif --output reports/trivy-image.sarif "$IMAGE"
+            trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
           '''
         }
       }
@@ -291,7 +251,7 @@ pipeline {
       steps {
         dir(env.SERVICE_DIR) {
           sh '''
-            "$BIN/syft" "docker:$IMAGE" \
+            syft "docker:$IMAGE" \
               -o cyclonedx-json=reports/sbom.cdx.json \
               -o spdx-json=reports/sbom.spdx.json
           '''
@@ -313,8 +273,8 @@ pipeline {
               echo "$REG_PASS" | docker login "${REGISTRY%%/*}" -u "$REG_USER" --password-stdin
               docker push "$IMAGE"
               DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE")
-              "$BIN/cosign" sign   --yes --key "$COSIGN_KEY" "$DIGEST"
-              "$BIN/cosign" attest --yes --key "$COSIGN_KEY" --type cyclonedx \
+              cosign sign   --yes --key "$COSIGN_KEY" "$DIGEST"
+              cosign attest --yes --key "$COSIGN_KEY" --type cyclonedx \
                 --predicate reports/sbom.cdx.json "$DIGEST"
             '''
           }
@@ -329,8 +289,8 @@ pipeline {
         dir(env.SERVICE_DIR) {
           withCredentials([file(credentialsId: 'kubeconfig-staging', variable: 'KUBECONFIG')]) {
             sh '''
-              "$BIN/kubectl" -n staging set image deployment/"$APP_NAME" app="$IMAGE"
-              "$BIN/kubectl" -n staging rollout status deployment/"$APP_NAME" --timeout=180s
+              kubectl -n staging set image deployment/"$APP_NAME" app="$IMAGE"
+              kubectl -n staging rollout status deployment/"$APP_NAME" --timeout=180s
             '''
           }
         }
@@ -372,9 +332,9 @@ pipeline {
         dir(env.SERVICE_DIR) {
           withCredentials([file(credentialsId: 'kubeconfig-prod', variable: 'KUBECONFIG')]) {
             sh '''
-              "$BIN/cosign" verify --key cosign.pub "$IMAGE" >/dev/null   # only deploy signed images
-              "$BIN/kubectl" -n production set image deployment/"$APP_NAME" app="$IMAGE"
-              "$BIN/kubectl" -n production rollout status deployment/"$APP_NAME" --timeout=300s
+              cosign verify --key cosign.pub "$IMAGE" >/dev/null   # only deploy signed images
+              kubectl -n production set image deployment/"$APP_NAME" app="$IMAGE"
+              kubectl -n production rollout status deployment/"$APP_NAME" --timeout=300s
             '''
           }
         }

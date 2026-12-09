@@ -25,17 +25,8 @@ pipeline {
     IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
     STAGING_URL  = 'https://staging.example.com'
 
-    TOOLS = "${WORKSPACE}/.tools"
-    BIN   = "${WORKSPACE}/.tools/bin"
-    VENV  = "${WORKSPACE}/.tools/venv/bin"
-
-    GITLEAKS_VERSION = '8.30.1'
-    TRIVY_VERSION    = '0.77.0'
-    SYFT_VERSION     = '1.57.2'
-    COSIGN_VERSION   = '2.4.1'
-    KUBECTL_VERSION  = '1.31.1'
-
-    BUILD_IMAGE   = 'mcr.microsoft.com/dotnet/sdk:10.0'
+    // mcr.microsoft.com/dotnet/sdk:10.0 + pinned dotnet-sonarscanner (agents/build/dotnet)
+    BUILD_IMAGE   = 'santonix/ci-dotnet:local'
     // Writable homes/caches for the container (runs as the Jenkins UID)
     DOTNET_CLI_HOME              = "${WORKSPACE}/.dotnet-home"
     NUGET_PACKAGES               = "${WORKSPACE}/.nuget"
@@ -54,23 +45,13 @@ pipeline {
     }
 
     // 2
-    stage('Install Security Tools') {
+    stage('Security Tools') {
       steps {
+        // Baked into the agent image (agents/devsecops/Dockerfile) at pinned
+        // versions; nothing is downloaded here. Versions go to the build log.
         sh '''
-          set -eu
-          mkdir -p "$BIN"
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | tar -xz -C "$BIN" gitleaks
-          curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
-            | tar -xz -C "$BIN" trivy
-          curl -sSfL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
-            | tar -xz -C "$BIN" syft
-          curl -sSfL -o "$BIN/cosign" "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
-          chmod +x "$BIN/cosign"
-          curl -sSfL -o "$BIN/kubectl" "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
-          chmod +x "$BIN/kubectl"
-          python3 -m venv "$TOOLS/venv"
-          "$VENV/pip" install -q --upgrade pip semgrep checkov
+          gitleaks version; trivy --version; syft version; cosign version
+          kubectl version --client; semgrep --version; checkov --version
         '''
       }
     }
@@ -81,7 +62,7 @@ pipeline {
       // version strings in plugins/plugins.txt) are not this pipeline's scope
       steps {
         dir(env.SERVICE_DIR) {
-          sh '"$BIN/gitleaks" git --redact --exit-code 1 --log-opts="-- ." --report-format sarif --report-path reports/gitleaks.sarif .'
+          sh 'gitleaks git --redact --exit-code 1 --log-opts="-- ." --report-format sarif --report-path reports/gitleaks.sarif .'
         }
       }
     }
@@ -131,8 +112,8 @@ pipeline {
           steps {
             dir(env.SERVICE_DIR) {
               sh '''
-                "$VENV/semgrep" scan --config p/default --config p/csharp \
-                  --exclude .nuget --exclude .dotnet-home --exclude .tools \
+                semgrep scan --config p/default --config p/csharp \
+                  --exclude .nuget --exclude .dotnet-home \
                   --sarif --output reports/semgrep.sarif --error
               '''
             }
@@ -144,16 +125,15 @@ pipeline {
               withSonarQubeEnv('sonarqube') {
                 script {
                   docker.image(env.BUILD_IMAGE).inside('--network jenkins-network') {
-                    // .NET uses the MSBuild-integrated scanner (installed as a dotnet tool).
+                    // .NET uses the MSBuild-integrated scanner (dotnet tool baked into the build image).
                     // SonarQube 10.6+ / SonarCloud auto-provision the JRE it needs;
                     // on older servers, install a JDK in the build image.
                     sh '''
-                      dotnet tool install --tool-path "$TOOLS/dotnet" dotnet-sonarscanner
-                      "$TOOLS/dotnet/dotnet-sonarscanner" begin /k:"$APP_NAME" \
+                      dotnet-sonarscanner begin /k:"$APP_NAME" \
                         /d:sonar.host.url="$SONAR_HOST_URL" /d:sonar.token="$SONAR_AUTH_TOKEN" \
                         /d:sonar.cs.opencover.reportsPaths="reports/coverage/**/coverage.opencover.xml"
                       dotnet build -c Release
-                      "$TOOLS/dotnet/dotnet-sonarscanner" end /d:sonar.token="$SONAR_AUTH_TOKEN"
+                      dotnet-sonarscanner end /d:sonar.token="$SONAR_AUTH_TOKEN"
                     '''
                   }
                 }
@@ -197,9 +177,9 @@ pipeline {
           steps {
             dir(env.SERVICE_DIR) {
               sh '''
-                "$BIN/trivy" fs --scanners vuln --skip-dirs .nuget,.dotnet-home,.tools \
+                trivy fs --scanners vuln --skip-dirs .nuget,.dotnet-home \
                   --format sarif --output reports/trivy-fs.sarif .
-                "$BIN/trivy" fs --scanners vuln --skip-dirs .nuget,.dotnet-home,.tools \
+                trivy fs --scanners vuln --skip-dirs .nuget,.dotnet-home \
                   --severity HIGH,CRITICAL --exit-code 1 .
               '''
             }
@@ -213,8 +193,8 @@ pipeline {
       steps {
         dir(env.SERVICE_DIR) {
           sh '''
-            "$VENV/checkov" -d . --framework dockerfile kubernetes helm terraform \
-              --skip-path .nuget --skip-path .tools \
+            checkov -d . --framework dockerfile kubernetes helm terraform \
+              --skip-path .nuget \
               --output cli --output sarif --output-file-path console,reports/checkov.sarif --compact
           '''
         }
@@ -235,8 +215,8 @@ pipeline {
       steps {
         dir(env.SERVICE_DIR) {
           sh '''
-            "$BIN/trivy" image --format sarif --output reports/trivy-image.sarif "$IMAGE"
-            "$BIN/trivy" image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
+            trivy image --format sarif --output reports/trivy-image.sarif "$IMAGE"
+            trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
           '''
         }
       }
@@ -246,7 +226,7 @@ pipeline {
     stage('SBOM · Syft') {
       steps {
         dir(env.SERVICE_DIR) {
-          sh '"$BIN/syft" "docker:$IMAGE" -o cyclonedx-json=reports/sbom.cdx.json -o spdx-json=reports/sbom.spdx.json'
+          sh 'syft "docker:$IMAGE" -o cyclonedx-json=reports/sbom.cdx.json -o spdx-json=reports/sbom.spdx.json'
         }
       }
     }
@@ -265,8 +245,8 @@ pipeline {
               echo "$REG_PASS" | docker login "${REGISTRY%%/*}" -u "$REG_USER" --password-stdin
               docker push "$IMAGE"
               DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE")
-              "$BIN/cosign" sign   --yes --key "$COSIGN_KEY" "$DIGEST"
-              "$BIN/cosign" attest --yes --key "$COSIGN_KEY" --type cyclonedx --predicate reports/sbom.cdx.json "$DIGEST"
+              cosign sign   --yes --key "$COSIGN_KEY" "$DIGEST"
+              cosign attest --yes --key "$COSIGN_KEY" --type cyclonedx --predicate reports/sbom.cdx.json "$DIGEST"
             '''
           }
         }
@@ -280,8 +260,8 @@ pipeline {
         dir(env.SERVICE_DIR) {
           withCredentials([file(credentialsId: 'kubeconfig-staging', variable: 'KUBECONFIG')]) {
             sh '''
-              "$BIN/kubectl" -n staging set image deployment/"$APP_NAME" app="$IMAGE"
-              "$BIN/kubectl" -n staging rollout status deployment/"$APP_NAME" --timeout=180s
+              kubectl -n staging set image deployment/"$APP_NAME" app="$IMAGE"
+              kubectl -n staging rollout status deployment/"$APP_NAME" --timeout=180s
             '''
           }
         }
@@ -321,9 +301,9 @@ pipeline {
         dir(env.SERVICE_DIR) {
           withCredentials([file(credentialsId: 'kubeconfig-prod', variable: 'KUBECONFIG')]) {
             sh '''
-              "$BIN/cosign" verify --key cosign.pub "$IMAGE" >/dev/null
-              "$BIN/kubectl" -n production set image deployment/"$APP_NAME" app="$IMAGE"
-              "$BIN/kubectl" -n production rollout status deployment/"$APP_NAME" --timeout=300s
+              cosign verify --key cosign.pub "$IMAGE" >/dev/null
+              kubectl -n production set image deployment/"$APP_NAME" app="$IMAGE"
+              kubectl -n production rollout status deployment/"$APP_NAME" --timeout=300s
             '''
           }
         }

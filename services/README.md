@@ -58,7 +58,8 @@ request bodies are capped at 10 KB.
 ## Wire one into Jenkins
 
 > **Status:** these pipelines do not run on this repository's Jenkins yet. They need:
-> - an agent labelled `docker`, with the Docker CLI, git, curl, tar and python3 with venv;
+> - an agent labelled `docker` built from `agents/devsecops` (Docker CLI and every security tool),
+>   and the build images from `agents/build/`: run `scripts/build-agent-images.sh`;
 > - the `docker-workflow`, `sonar` and `warnings-ng` plugins;
 > - a SonarQube server named `sonarqube`, with a webhook to `https://<jenkins>/sonarqube-webhook/`;
 > - the credentials `registry-creds`, `cosign-key`, `cosign-password`, `kubeconfig-staging`,
