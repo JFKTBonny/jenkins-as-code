@@ -315,6 +315,7 @@ semgrep, gitleaks, trivy) and pushed as its own commit.
 | 11 | java: 29 HIGH/CRITICAL in dependencies | Spring Boot 3.5.6; even 3.5.16 kept 13, and the spring-webmvc CRITICAL is fixed only in Spring 7 | **Spring Boot 4.2.0** (`starter-webmvc`, `starter-webmvc-test`); tests green, 0 HIGH/CRITICAL in code and image (`764c95c`) |
 | 12 | dotnet #12: Trivy image, glibc CVE-2026-136270 (HIGH) | `aspnet:10.0` lags behind Ubuntu security updates | `apt-get upgrade` in the runtime stage, as for python (`bbf516a`) |
 | 13 | dotnet #13: Trivy FS "failed to download vulnerability DB" | every fresh agent downloaded the ~150 MB DB; under parallel builds it stalled | `TRIVY_CACHE_DIR` on the host (`<agent root>/cache/trivy`), shared by builds; tested with 3 concurrent scans |
+| 14 | java #14: Trivy image, same glibc CVE-2026-136270 (HIGH) | `eclipse-temurin:21-jre-noble` lags behind Ubuntu security updates | `apt-get upgrade` in the runtime stage. #13 had timed out first, downloading the ~1 GB Java DB per build: fixed by the shared cache |
 
 No check was switched off. Every gate still enforces its threshold.
 
