@@ -25,6 +25,10 @@ AGENT_IMAGES=(
     "santonix/jenkins-agent-node:local"
     "santonix/jenkins-agent-java:local"
     "santonix/jenkins-agent-docker:local"
+    "santonix/jenkins-agent-devsecops:local"
+    "santonix/ci-golang:local"
+    "santonix/ci-python:local"
+    "santonix/ci-dotnet:local"
 )
 
 case "${1:-}" in

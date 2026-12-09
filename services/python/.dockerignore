@@ -1,0 +1,17 @@
+.git
+.tools
+reports
+.scannerwork
+k8s
+Jenkinsfile
+README.md
+sonar-project.properties
+Dockerfile
+.dockerignore
+.venv
+.pip-cache
+**/__pycache__
+.pytest_cache
+.coverage
+coverage.xml
+tests
