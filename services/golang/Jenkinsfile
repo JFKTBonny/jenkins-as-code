@@ -35,7 +35,9 @@ pipeline {
     // Writable Go paths for the container (runs as the Jenkins UID)
     GOPATH    = "${WORKSPACE}/.go"
     GOCACHE   = "${WORKSPACE}/.cache/go-build"
-    GOFLAGS   = '-buildvcs=false'
+    // -modcacherw: Go makes its module cache read-only, so cleanWs could not
+    // delete it, and the workspace stayed on the host (reproduced locally)
+    GOFLAGS   = '-buildvcs=false -modcacherw'
   }
 
   stages {
