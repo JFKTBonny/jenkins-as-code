@@ -40,6 +40,31 @@ Data is in memory. Every response carries security headers (`X-Content-Type-Opti
 OWASP ZAP baseline scan has clean results. Errors are JSON with no stack traces, and
 request bodies are capped at 10 KB.
 
+## Run all five locally
+
+`compose.yaml` builds every service from its own Dockerfile and runs it with
+the hardening from its `k8s/deployment.yaml`: read-only root filesystem,
+writable `/tmp`, all capabilities dropped, no privilege escalation, and the
+same CPU and memory limits.
+
+```bash
+cd services
+docker compose up -d --build
+docker compose ps                                  # wait for (healthy)
+curl -s localhost:8083/health                      # {"status":"UP"}
+curl -s -X POST -H 'Content-Type: application/json' \
+     -d '{"title":"try me"}' localhost:8083/api/tasks
+docker compose down
+```
+
+| Service | URL (127.0.0.1 only) |
+|---|---|
+| dotnet | http://localhost:8081 |
+| golang | http://localhost:8082 |
+| java-springboot | http://localhost:8083 |
+| nodejs | http://localhost:8084 |
+| python | http://localhost:8085 |
+
 ## How each stage is satisfied
 
 | Pipeline stage | What the app provides |
