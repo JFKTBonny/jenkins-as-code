@@ -75,6 +75,9 @@ See [Deployment Guide](docs/deployment.md).
 - [Backup and Restore](docs/backup-and-restore.md)
 - [Security](docs/security.md)
 - [Troubleshooting](docs/troubleshooting.md)
+- [Services DevSecOps Pipelines](docs/services-pipelines.md)
+- [DevSecOps Tutorial](docs/devsecops-tutorial.md)
+- [Roadmap](docs/roadmap.md)
 
 ## Security Considerations
 

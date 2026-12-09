@@ -52,6 +52,10 @@ agentTests.each { jobName, cfg ->
     pipelineJob(jobName) {
         description("Smoke test for the '${cfg.label}' Docker agent")
 
+        logRotator {
+            numToKeep(3)
+        }
+
         definition {
             cps {
                 script("""pipeline {

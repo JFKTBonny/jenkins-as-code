@@ -1,0 +1,16 @@
+[project]
+name = "python-app"
+version = "1.0.0"
+description = "Sample Tasks API for the DevSecOps pipeline"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+omit = [".venv/*", ".tools/*", "tests/*", "wsgi.py"]
+
+[tool.bandit]
+exclude_dirs = [".venv", ".tools", "tests"]

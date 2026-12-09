@@ -1,0 +1,333 @@
+// =============================================================================
+// Jenkinsfile — Python (Django / Flask / FastAPI, pip) — DevSecOps pipeline
+// -----------------------------------------------------------------------------
+// Same 17-stage layout as every Jenkinsfile in this set. Language-specific tools:
+//   Build/Test : pip + venv (python container), pytest + pytest-cov
+//   SAST       : Semgrep + Bandit || SonarQube (sonar-scanner-cli container)
+//   SCA        : pip-audit || Trivy fs
+// =============================================================================
+
+pipeline {
+  agent { label 'docker' }
+
+  options {
+    timestamps()
+    timeout(time: 90, unit: 'MINUTES')
+    buildDiscarder(logRotator(numToKeepStr: '3'))
+    disableConcurrentBuilds()
+  }
+
+  environment {
+    APP_NAME     = 'python-app'
+    // Monorepo: this service lives here; stages run inside it via dir()
+    SERVICE_DIR = 'services/python'
+    REGISTRY     = 'registry.example.com/team'
+    IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
+    STAGING_URL  = 'https://staging.example.com'
+
+    // Trivy's vulnerability DB (~150 MB) lives on the host, under the agent
+    // root's bind mount (like dependency-check's): downloaded once, refreshed
+    // when stale. Fresh per-build downloads stalled and failed dotnet #13.
+    TRIVY_CACHE_DIR = "${WORKSPACE}/../../cache/trivy"
+
+    // python:3.13-slim + pinned pytest, pytest-cov, bandit, pip-audit (agents/build/python)
+    BUILD_IMAGE     = 'santonix/ci-python:local'
+    PIP_CACHE_DIR   = "${WORKSPACE}/.pip-cache"
+    PIP_DISABLE_PIP_VERSION_CHECK = '1'
+  }
+
+  stages {
+
+    // 1
+    stage('Checkout') {
+      steps {
+        checkout scm
+        sh 'mkdir -p "$SERVICE_DIR/reports"'
+      }
+    }
+
+    // 2
+    stage('Security Tools') {
+      steps {
+        // Baked into the agent image (agents/devsecops/Dockerfile) at pinned
+        // versions; nothing is downloaded here. Versions go to the build log.
+        sh '''
+          gitleaks version; trivy --version; syft version; cosign version
+          kubectl version --client; semgrep --version; checkov --version
+        '''
+      }
+    }
+
+    // 3
+    stage('Secrets Scan · Gitleaks') {
+      // Only this service's folder history: repo-level files (e.g. plugin
+      // version strings in plugins/plugins.txt) are not this pipeline's scope
+      steps {
+        dir(env.SERVICE_DIR) {
+          sh 'gitleaks git --redact --exit-code 1 --log-opts="-- ." --report-format sarif --report-path reports/gitleaks.sarif .'
+        }
+      }
+    }
+
+    // 4
+    stage('Build') {
+      steps {
+        dir(env.SERVICE_DIR) {
+          script {
+            docker.image(env.BUILD_IMAGE).inside {
+              // Project venv lives in the workspace and is reused by later stages;
+              // --system-site-packages exposes the image's pytest and pytest-cov
+              sh '''
+                python -m venv --system-site-packages .venv
+                . .venv/bin/activate
+                pip install -q -r requirements.txt
+                python -m compileall -q .
+              '''
+            }
+          }
+        }
+      }
+    }
+
+    // 5
+    stage('Unit Tests & Coverage') {
+      steps {
+        dir(env.SERVICE_DIR) {
+          script {
+            docker.image(env.BUILD_IMAGE).inside {
+              // `python -m`: the image's pytest script would run on the system
+              // interpreter and miss the project's packages in .venv
+              sh '''
+                . .venv/bin/activate
+                python -m pytest --junitxml=reports/pytest.xml --cov=. --cov-report=xml:coverage.xml
+              '''
+            }
+          }
+        }
+      }
+      post {
+        always { junit allowEmptyResults: true, testResults: "${env.SERVICE_DIR}/reports/pytest.xml" }
+      }
+    }
+
+    // 6
+    stage('SAST') {
+      parallel {
+        stage('Semgrep') {
+          steps {
+            dir(env.SERVICE_DIR) {
+              sh '''
+                semgrep scan --config p/default --config p/python \
+                  --exclude .venv --exclude .pip-cache \
+                  --sarif --output reports/semgrep.sarif --error
+              '''
+            }
+          }
+        }
+        stage('Bandit') {
+          steps {
+            dir(env.SERVICE_DIR) {
+              script {
+                docker.image(env.BUILD_IMAGE).inside {
+                  // Bandit comes from the build image; -ll = medium severity and above
+                  sh '''
+                    bandit -r . -x ./.venv,./tests -ll -f sarif -o reports/bandit.sarif
+                  '''
+                }
+              }
+            }
+          }
+        }
+        stage('SonarQube') {
+          steps {
+            dir(env.SERVICE_DIR) {
+              withSonarQubeEnv('sonarqube') {
+                // Sources, tests and coverage paths live in sonar-project.properties
+                sh '''
+                  docker run --rm --network jenkins-network --user "$(id -u):$(id -g)" \
+                    -e SONAR_HOST_URL -e SONAR_TOKEN="$SONAR_AUTH_TOKEN" \
+                    -v "$WORKSPACE/$SERVICE_DIR:/usr/src" -w /usr/src sonarsource/sonar-scanner-cli \
+                    -Dsonar.projectKey="$APP_NAME" \
+                    -Dsonar.working.directory=/usr/src/.scannerwork
+                '''
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 7
+    stage('Quality Gate') {
+      steps {
+        dir(env.SERVICE_DIR) {
+          timeout(time: 10, unit: 'MINUTES') {
+            waitForQualityGate abortPipeline: true
+          }
+        }
+      }
+    }
+
+    // 8
+    stage('SCA') {
+      parallel {
+        stage('pip-audit') {
+          steps {
+            dir(env.SERVICE_DIR) {
+              script {
+                docker.image(env.BUILD_IMAGE).inside {
+                  sh '''
+                    pip-audit -r requirements.txt --strict --cache-dir "$PIP_CACHE_DIR/pip-audit" -f json -o reports/pip-audit.json
+                  '''
+                }
+              }
+            }
+          }
+        }
+        stage('Trivy FS') {
+          steps {
+            dir(env.SERVICE_DIR) {
+              sh '''
+                trivy fs --scanners vuln --skip-dirs .venv,.pip-cache \
+                  --format sarif --output reports/trivy-fs.sarif .
+                trivy fs --scanners vuln --skip-dirs .venv,.pip-cache \
+                  --severity HIGH,CRITICAL --exit-code 1 .
+              '''
+            }
+          }
+        }
+      }
+    }
+
+    // 9
+    stage('IaC Scan · Checkov') {
+      steps {
+        dir(env.SERVICE_DIR) {
+          sh '''
+            checkov -d . --framework dockerfile kubernetes helm terraform \
+              --skip-path .venv \
+              --output cli --output sarif --output-file-path console,reports/checkov.sarif --compact
+          '''
+        }
+      }
+    }
+
+    // 10
+    stage('Build Image') {
+      steps {
+        dir(env.SERVICE_DIR) {
+          sh 'docker build --pull -t "$IMAGE" --label org.opencontainers.image.revision="$GIT_COMMIT" .'
+        }
+      }
+    }
+
+    // 11
+    stage('Image Scan · Trivy') {
+      steps {
+        dir(env.SERVICE_DIR) {
+          sh '''
+            trivy image --format sarif --output reports/trivy-image.sarif "$IMAGE"
+            trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
+          '''
+        }
+      }
+    }
+
+    // 12
+    stage('SBOM · Syft') {
+      steps {
+        dir(env.SERVICE_DIR) {
+          sh 'syft "docker:$IMAGE" -o cyclonedx-json=reports/sbom.cdx.json -o spdx-json=reports/sbom.spdx.json'
+        }
+      }
+    }
+
+    // 13
+    stage('Push & Sign Image') {
+      when { branch 'main' }
+      steps {
+        dir(env.SERVICE_DIR) {
+          withCredentials([
+            usernamePassword(credentialsId: 'registry-creds', usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS'),
+            file(credentialsId: 'cosign-key', variable: 'COSIGN_KEY'),
+            string(credentialsId: 'cosign-password', variable: 'COSIGN_PASSWORD')
+          ]) {
+            sh '''
+              echo "$REG_PASS" | docker login "${REGISTRY%%/*}" -u "$REG_USER" --password-stdin
+              docker push "$IMAGE"
+              DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE")
+              cosign sign   --yes --key "$COSIGN_KEY" "$DIGEST"
+              cosign attest --yes --key "$COSIGN_KEY" --type cyclonedx --predicate reports/sbom.cdx.json "$DIGEST"
+            '''
+          }
+        }
+      }
+    }
+
+    // 14
+    stage('Deploy · Staging') {
+      when { branch 'main' }
+      steps {
+        dir(env.SERVICE_DIR) {
+          withCredentials([file(credentialsId: 'kubeconfig-staging', variable: 'KUBECONFIG')]) {
+            sh '''
+              kubectl -n staging set image deployment/"$APP_NAME" app="$IMAGE"
+              kubectl -n staging rollout status deployment/"$APP_NAME" --timeout=180s
+            '''
+          }
+        }
+      }
+    }
+
+    // 15
+    stage('DAST · OWASP ZAP') {
+      when { branch 'main' }
+      steps {
+        dir(env.SERVICE_DIR) {
+          sh '''
+            chmod 777 reports
+            docker run --rm -v "$WORKSPACE/$SERVICE_DIR/reports:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+              zap-baseline.py -t "$STAGING_URL" -I -r zap-report.html -J zap-report.json -x zap-report.xml
+          '''
+        }
+      }
+    }
+
+    // 16
+    stage('Approval') {
+      when { branch 'main' }
+      steps {
+        dir(env.SERVICE_DIR) {
+          timeout(time: 1, unit: 'DAYS') {
+            input message: "Deploy ${IMAGE} to production?", ok: 'Deploy', submitter: 'release-managers'
+          }
+        }
+      }
+    }
+
+    // 17
+    stage('Deploy · Production') {
+      when { branch 'main' }
+      steps {
+        dir(env.SERVICE_DIR) {
+          withCredentials([file(credentialsId: 'kubeconfig-prod', variable: 'KUBECONFIG')]) {
+            sh '''
+              cosign verify --key cosign.pub "$IMAGE" >/dev/null
+              kubectl -n production set image deployment/"$APP_NAME" app="$IMAGE"
+              kubectl -n production rollout status deployment/"$APP_NAME" --timeout=300s
+            '''
+          }
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      archiveArtifacts artifacts: "${env.SERVICE_DIR}/reports/**", allowEmptyArchive: true
+      recordIssues enabledForFailure: true, tools: [sarif(pattern: "${env.SERVICE_DIR}/reports/*.sarif")]
+      sh 'docker rmi "$IMAGE" || true'
+      cleanWs()
+    }
+  }
+}
