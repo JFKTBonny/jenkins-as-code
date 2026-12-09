@@ -11,6 +11,8 @@ pipeline must pass on Jenkins before the branch is merged into `develop`.
 
 ---
 
+New to DevSecOps? Read [devsecops-tutorial.md](devsecops-tutorial.md) first: it explains the concepts, then every stage's tools.
+
 ## 1. The big picture
 
 ```mermaid
