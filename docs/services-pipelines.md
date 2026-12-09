@@ -323,20 +323,22 @@ No check was switched off. Every gate still enforces its threshold.
 
 ## 10. Status and what is left
 
-At the time of writing, on `feature/services-samples`:
+On `feature/services-samples`, build #15 of every service ran on commit
+`44435b6` (2026-12-09):
 
 | Service | Result |
 |---|---|
-| dotnet | ✅ green (several consecutive runs) |
-| golang | ✅ green |
-| nodejs | ✅ green |
-| python | fixes pushed (`f9beb77`); waiting for the next run |
-| java-springboot | fixes pushed (`764c95c`); waiting for the next run |
+| dotnet | ✅ #15 green |
+| golang | ✅ #15 green |
+| java-springboot | ✅ #15 green |
+| nodejs | ✅ #15 green |
+| python | ✅ #15 green |
 
-Before merging into `develop`:
+All stages that run outside `main` passed: Gitleaks, build, tests,
+Semgrep, language SAST, SonarQube and its quality gate, both SCA scans,
+Checkov, image build, Trivy image scan and SBOM.
 
-1. All five pipelines are green on the latest commit of the branch.
-2. Open the PR `feature/services-samples` → `develop` with the results.
+Next: the PR `feature/services-samples` → `develop`, with these results.
 
 Known limitations, as decisions for later:
 
@@ -347,8 +349,12 @@ Known limitations, as decisions for later:
 - **The Docker socket is root on the host.** Any pipeline on the `docker`
   label is fully trusted. This is fine for this repository's own branches and
   PRs. PRs from forks are not built, and should stay that way.
-- **Tools are downloaded on every run** (about 1–1.5 minutes per pipeline).
-  They could be baked into the agent image later.
+- **Base images lag behind security updates.** The python, dotnet and java
+  runtime stages run `apt-get upgrade`, so the Trivy gate keeps passing
+  between upstream releases. Rebuild the images regularly.
+- **Pinned tools need bumping.** The tools are baked into the agent and
+  build images (sections 4.1, 4.4). Rebuild them with
+  `scripts/build-agent-images.sh` after changing a version.
 - **Every push rebuilds all five services** (multibranch jobs do not filter by
   path).
 
