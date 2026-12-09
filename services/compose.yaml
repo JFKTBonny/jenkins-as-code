@@ -1,0 +1,79 @@
+# Run all five sample APIs locally, each built from its own Dockerfile.
+#
+#   cd services
+#   docker compose up -d --build     # build and start
+#   docker compose ps                # STATUS shows (healthy) once /health answers
+#   curl -s localhost:8081/health    # dotnet; 8082 golang, 8083 java, 8084 nodejs, 8085 python
+#   docker compose down              # stop and remove
+#
+# Each container runs with the same hardening as its k8s/deployment.yaml:
+# non-root user (from the Dockerfile), read-only root filesystem with a
+# writable /tmp, every Linux capability dropped, no privilege escalation,
+# and the same CPU/memory limits. Ports are published on 127.0.0.1 only;
+# 8090 (Jenkins) and 9000 (SonarQube) are left alone.
+
+name: sample-services
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  environment:
+    PORT: "8080"
+  restart: unless-stopped
+  networks:
+    - services
+
+services:
+  dotnet:
+    <<: *hardening
+    build: ./dotnet
+    image: sample/dotnet-app:local
+    ports:
+      - "127.0.0.1:8081:8080"
+    cpus: 0.5
+    mem_limit: 256m
+
+  golang:
+    <<: *hardening
+    build: ./golang
+    image: sample/go-app:local
+    ports:
+      - "127.0.0.1:8082:8080"
+    cpus: 0.25
+    mem_limit: 128m
+
+  java:
+    <<: *hardening
+    build: ./java-springboot
+    image: sample/spring-app:local
+    ports:
+      - "127.0.0.1:8083:8080"
+    cpus: 1
+    mem_limit: 512m
+
+  nodejs:
+    <<: *hardening
+    build: ./nodejs
+    image: sample/node-app:local
+    ports:
+      - "127.0.0.1:8084:8080"
+    cpus: 0.5
+    mem_limit: 256m
+
+  python:
+    <<: *hardening
+    build: ./python
+    image: sample/python-app:local
+    ports:
+      - "127.0.0.1:8085:8080"
+    cpus: 0.5
+    mem_limit: 256m
+
+networks:
+  services:
+    name: sample-services
