@@ -1,10 +1,20 @@
 # ---- build stage ------------------------------------------------------------
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /src
+# Maven's resolver waits up to 30 minutes on a download that stalls
+# mid-transfer, so one stuck connection to Maven Central froze the whole
+# build for that long (seen 2026-12-10). Fail after 60 s of silence
+# instead. (The HTTP retry count only covers connection resets.)
+ENV MAVEN_ARGS="-Daether.connector.requestTimeout=60000 -Daether.connector.http.retryHandler.count=5"
 COPY pom.xml .
-RUN mvn -B -ntp dependency:go-offline
 COPY src ./src
-RUN mvn -B -ntp package -DskipTests
+# The local repository is a BuildKit cache that outlives each build, so
+# rebuilds download only what changed instead of re-fetching everything
+# from Maven Central (which throttles repeated clean downloads). This
+# replaces the old "dependency:go-offline" layer, which also fetched
+# plugins the build never runs (site, deploy...). The cache is not part
+# of the image.
+RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp package -DskipTests
 
 # ---- runtime stage ----------------------------------------------------------
 FROM eclipse-temurin:21-jre-noble
