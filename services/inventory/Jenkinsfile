@@ -18,9 +18,9 @@ pipeline {
   }
 
   environment {
-    APP_NAME     = 'go-app'
+    APP_NAME     = 'inventory'
     // Monorepo: this service lives here; stages run inside it via dir()
-    SERVICE_DIR = 'services/golang'
+    SERVICE_DIR = 'services/inventory'
     REGISTRY     = 'registry.example.com/team'
     IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
     STAGING_URL  = 'https://staging.example.com'

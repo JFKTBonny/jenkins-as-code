@@ -35,7 +35,7 @@ app.Use(async (context, next) =>
     await next(context);
 });
 
-app.MapGet("/", () => Results.Ok(new { service = "dotnet-app", docs = "/api/tasks" }));
+app.MapGet("/", () => Results.Ok(new { service = "orders", docs = "/api/tasks" }));
 app.MapGet("/health", () => Results.Ok(new { status = "UP" }));
 
 var tasks = app.MapGroup("/api/tasks");

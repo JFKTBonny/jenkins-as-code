@@ -33,7 +33,7 @@ def create_app(store: TaskStore | None = None) -> Flask:
 
     @app.get("/")
     def index():
-        return jsonify(service="python-app", docs="/api/tasks")
+        return jsonify(service="payments", docs="/api/tasks")
 
     @app.get("/health")
     def health():

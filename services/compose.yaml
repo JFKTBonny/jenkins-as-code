@@ -6,7 +6,7 @@
 #   cp .env.example .env             # then set real passwords (see the file)
 #   docker compose up -d --build     # build and start
 #   docker compose ps                # STATUS shows (healthy) once /health answers
-#   curl -s localhost:8081/health    # dotnet; 8082 golang, 8083 java, 8084 nodejs, 8085 python
+#   curl -s localhost:8084/health    # gateway; 8081 orders, 8082 inventory, 8083 catalog, 8085 payments
 #   docker compose down              # stop and remove
 #
 # Each container runs with the same hardening as its k8s/deployment.yaml:
@@ -39,46 +39,46 @@ x-hardening: &hardening
     - services
 
 services:
-  dotnet:
+  orders:
     <<: *hardening
-    build: ./dotnet
-    image: sample/dotnet-app:local
+    build: ./orders
+    image: shop/orders:local
     ports:
       - "127.0.0.1:8081:8080"
     cpus: 0.5
     mem_limit: 256m
 
-  golang:
+  inventory:
     <<: *hardening
-    build: ./golang
-    image: sample/go-app:local
+    build: ./inventory
+    image: shop/inventory:local
     ports:
       - "127.0.0.1:8082:8080"
     cpus: 0.25
     mem_limit: 128m
 
-  java:
+  catalog:
     <<: *hardening
-    build: ./java-springboot
-    image: sample/spring-app:local
+    build: ./catalog
+    image: shop/catalog:local
     ports:
       - "127.0.0.1:8083:8080"
     cpus: 1
     mem_limit: 512m
 
-  nodejs:
+  gateway:
     <<: *hardening
-    build: ./nodejs
-    image: sample/node-app:local
+    build: ./gateway
+    image: shop/gateway:local
     ports:
       - "127.0.0.1:8084:8080"
     cpus: 0.5
     mem_limit: 256m
 
-  python:
+  payments:
     <<: *hardening
-    build: ./python
-    image: sample/python-app:local
+    build: ./payments
+    image: shop/payments:local
     ports:
       - "127.0.0.1:8085:8080"
     cpus: 0.5

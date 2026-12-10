@@ -1,8 +1,8 @@
 # E-commerce microservices: architecture
 
 The five sample APIs in `services/` become one small shop. Each service keeps its
-folder, its stack and its 17-stage DevSecOps pipeline. Only the code inside changes.
-The Jenkins jobs (`services/<folder>`) stay the same.
+stack and its 17-stage DevSecOps pipeline; its folder, Jenkins job, SonarQube project
+and Kubernetes Deployment are named after what it does, not after its framework.
 
 Last update: 2026-12-10.
 
@@ -30,13 +30,13 @@ Two rules follow from this:
 
 ## 2. The services
 
-| Folder | Service | Stack | Owns | Talks to |
+| Folder (was) | Service | Stack | Owns | Talks to |
 |---|---|---|---|---|
-| `nodejs/` | **gateway** | Node 24, Express 5 | Carts (Redis), the storefront page | catalog, orders (REST); Redis |
-| `java-springboot/` | **catalog** | Java 21, Spring Boot | Products, prices, sold counts (`catalog` DB) | Postgres; consumes Kafka `orders.events` |
-| `golang/` | **inventory** | Go | Stock and reservations (`inventory` DB) | Postgres; consumes Kafka `orders.events` |
-| `dotnet/` | **orders** | .NET 10 | Orders, outbox (`orders` DB) | catalog, inventory (REST); RabbitMQ; produces Kafka `orders.events` |
-| `python/` | **payments** | Python 3.13, Flask | Payments (`payments` DB) | Postgres; RabbitMQ (consumes requests, publishes results) |
+| `gateway/` (`nodejs/`) | **gateway** | Node 24, Express 5 | Carts (Redis), the storefront page | catalog, orders (REST); Redis |
+| `catalog/` (`java-springboot/`) | **catalog** | Java 21, Spring Boot | Products, prices, sold counts (`catalog` DB) | Postgres; consumes Kafka `orders.events` |
+| `inventory/` (`golang/`) | **inventory** | Go | Stock and reservations (`inventory` DB) | Postgres; consumes Kafka `orders.events` |
+| `orders/` (`dotnet/`) | **orders** | .NET 10 | Orders, outbox (`orders` DB) | catalog, inventory (REST); RabbitMQ; produces Kafka `orders.events` |
+| `payments/` (`python/`) | **payments** | Python 3.13, Flask | Payments (`payments` DB) | Postgres; RabbitMQ (consumes requests, publishes results) |
 
 Only the **gateway** is published to the outside. The other four are reachable only on the
 internal network (compose) or through NetworkPolicies (Kubernetes).

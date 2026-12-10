@@ -26,7 +26,7 @@ func NewRouter(store *TaskStore) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"service": "go-app", "docs": "/api/tasks"})
+		writeJSON(w, http.StatusOK, map[string]string{"service": "inventory", "docs": "/api/tasks"})
 	})
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "UP"})

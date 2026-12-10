@@ -103,7 +103,7 @@ The pipeline in this repository follows this shape exactly.
 
 ## 2.1 Where it runs
 
-The repo holds five sample APIs (`services/dotnet`, `golang`, `java-springboot`, `nodejs`, `python`). They expose the same Tasks API, and each has its own Jenkinsfile with the **same 17 stages**. Only the language-specific tools differ.
+The repo holds five services (`services/gateway` in Node.js, `catalog` in Java, `inventory` in Go, `orders` in .NET, `payments` in Python), which are turning into an e-commerce shop ([ecommerce-architecture.md](ecommerce-architecture.md)). They still expose the same Tasks API, and each has its own Jenkinsfile with the **same 17 stages**. Only the language-specific tools differ.
 
 ```mermaid
 flowchart TB
@@ -213,11 +213,11 @@ Every service builds inside a container, as the Jenkins user, with caches kept i
 
 | Service | Build image | Commands |
 |---|---|---|
-| golang | `santonix/ci-golang:local` (golang 1.26) | `go mod download`, **`go mod verify`**, `go vet`, `go build` |
-| python | `santonix/ci-python:local` (python 3.13-slim) | `python -m venv --system-site-packages .venv`, `pip install -r requirements.txt`, `compileall` |
-| java | `maven:3.9-eclipse-temurin-21` | `mvn clean package -DskipTests` (repo in `.m2`) |
-| nodejs | `node:24-bookworm` | **`npm ci`** (exactly the lockfile), lint, build |
-| dotnet | `santonix/ci-dotnet:local` (SDK 10.0) | `dotnet restore`, `dotnet build -c Release` |
+| inventory (Go) | `santonix/ci-golang:local` (golang 1.26) | `go mod download`, **`go mod verify`**, `go vet`, `go build` |
+| payments (Python) | `santonix/ci-python:local` (python 3.13-slim) | `python -m venv --system-site-packages .venv`, `pip install -r requirements.txt`, `compileall` |
+| catalog (Java) | `maven:3.9-eclipse-temurin-21` | `mvn clean package -DskipTests` (repo in `.m2`) |
+| gateway (Node) | `node:24-bookworm` | **`npm ci`** (exactly the lockfile), lint, build |
+| orders (.NET) | `santonix/ci-dotnet:local` (SDK 10.0) | `dotnet restore`, `dotnet build -c Release` |
 
 **DevSecOps point:** `go mod verify` checks every module against the hashes in `go.sum`. `npm ci` refuses to run if `package-lock.json` and `package.json` disagree. Both are cheap supply-chain integrity checks.
 
@@ -227,11 +227,11 @@ Every service builds inside a container, as the Jenkins user, with caches kept i
 
 | Service | Test tool | Coverage |
 |---|---|---|
-| golang | **gotestsum** (JUnit XML) running `go test -race` | `coverage.out` |
-| python | **pytest** + **pytest-cov** (`python -m pytest`) | `coverage.xml` |
-| java | Surefire + **JaCoCo** (called by plugin coordinates) | `jacoco.xml` |
-| nodejs | **Jest** + jest-junit | `lcov` |
-| dotnet | `dotnet test` + **coverlet** + JunitXml.TestLogger | OpenCover XML |
+| inventory (Go) | **gotestsum** (JUnit XML) running `go test -race` | `coverage.out` |
+| payments (Python) | **pytest** + **pytest-cov** (`python -m pytest`) | `coverage.xml` |
+| catalog (Java) | Surefire + **JaCoCo** (called by plugin coordinates) | `jacoco.xml` |
+| gateway (Node) | **Jest** + jest-junit | `lcov` |
+| orders (.NET) | `dotnet test` + **coverlet** + JunitXml.TestLogger | OpenCover XML |
 
 The `junit` step publishes the results to Jenkins. SonarQube reads the coverage files in the next stage.
 
@@ -254,15 +254,15 @@ semgrep scan --config p/default --config p/<lang> \
 
 Semgrep matches code against rule packs: `p/default` plus a language pack (`p/golang`, `p/python`, `p/java`, `p/javascript` + `p/typescript`, `p/csharp`). `--error` fails the build on any finding.
 
-Example of a reasoned suppression in this project: `services/nodejs/src/app.js` carries `// nosemgrep: ...express-check-csurf-middleware-usage`, with the reason written next to it. The API is a stateless JSON API with no cookies or sessions, so CSRF does not apply.
+Example of a reasoned suppression in this project: `services/gateway/src/app.js` carries `// nosemgrep: ...express-check-csurf-middleware-usage`, with the reason written next to it. The API is a stateless JSON API with no cookies or sessions, so CSRF does not apply.
 
 #### Language-specific SAST (in the build container)
 
 | Service | Tool | How it is used |
 |---|---|---|
-| golang | **gosec** | `gosec -fmt sarif -out reports/gosec.sarif ./...`. Three findings are suppressed with `// #nosec G70x -- reason` (a validated integer port, a loopback health-check URL). |
-| python | **Bandit** | `bandit -r . -x ./.venv,./tests -ll -f sarif`: medium severity and above |
-| java / dotnet / nodejs | SonarQube | the language analyzers inside SonarQube cover this |
+| inventory (Go) | **gosec** | `gosec -fmt sarif -out reports/gosec.sarif ./...`. Three findings are suppressed with `// #nosec G70x -- reason` (a validated integer port, a loopback health-check URL). |
+| payments (Python) | **Bandit** | `bandit -r . -x ./.venv,./tests -ll -f sarif`: medium severity and above |
+| catalog / orders / gateway | SonarQube | the language analyzers inside SonarQube cover this |
 
 #### SonarQube (all services)
 
@@ -270,9 +270,9 @@ SonarQube runs a deep analysis covering bugs, vulnerabilities, security hotspots
 
 | Service | Scanner |
 |---|---|
-| golang, python, nodejs | `sonarsource/sonar-scanner-cli` container, settings in `sonar-project.properties` |
-| java | `sonar-maven-plugin` (pinned coordinates), with JaCoCo coverage |
-| dotnet | **dotnet-sonarscanner** (baked into `ci-dotnet`): `begin` → `dotnet build` → `end`, because .NET analysis hooks into MSBuild |
+| inventory, payments, gateway | `sonarsource/sonar-scanner-cli` container, settings in `sonar-project.properties` |
+| catalog (Java) | `sonar-maven-plugin` (pinned coordinates), with JaCoCo coverage |
+| orders (.NET) | **dotnet-sonarscanner** (baked into `ci-dotnet`): `begin` → `dotnet build` → `end`, because .NET analysis hooks into MSBuild |
 
 The scanner containers join `jenkins-network` so they can reach `http://sonarqube:9000`. The SonarQube UI itself is only bound to `127.0.0.1`.
 
@@ -300,11 +300,11 @@ Two independent checks of the third-party dependencies.
 
 | Service | Tool | Gate |
 |---|---|---|
-| golang | **govulncheck** | fails on vulnerabilities that are **reachable** from our code (it analyses the call graph, so there is little noise) |
-| python | **pip-audit** `-r requirements.txt --strict` | any known vulnerability fails |
-| java | **OWASP Dependency-Check** (maven plugin 13.0.0) | `-DfailBuildOnCVSS=7`; the NVD database is cached on the host (`cache/dependency-check`) and `nvd-api-key` is optional |
-| nodejs | **npm audit** `--omit=dev --audit-level=high` | high or critical in production dependencies |
-| dotnet | **`dotnet list package --vulnerable --include-transitive`** | fails if any vulnerable package is listed |
+| inventory (Go) | **govulncheck** | fails on vulnerabilities that are **reachable** from our code (it analyses the call graph, so there is little noise) |
+| payments (Python) | **pip-audit** `-r requirements.txt --strict` | any known vulnerability fails |
+| catalog (Java) | **OWASP Dependency-Check** (maven plugin 13.0.0) | `-DfailBuildOnCVSS=7`; the NVD database is cached on the host (`cache/dependency-check`) and `nvd-api-key` is optional |
+| gateway (Node) | **npm audit** `--omit=dev --audit-level=high` | high or critical in production dependencies |
+| orders (.NET) | **`dotnet list package --vulnerable --include-transitive`** | fails if any vulnerable package is listed |
 
 #### Trivy filesystem scan (all services, in the agent)
 
@@ -369,7 +369,7 @@ trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"
 
 The source scan (stage 8) cannot see OS packages in the base image. This scan covers **everything that ships**. `--ignore-unfixed` gates only on vulnerabilities that already have a fix, so the build fails only when there is something you can actually do.
 
-Example from this project: the python image failed this gate on HIGH OpenSSL, zstd and glibc CVEs that already had fixes, because the base image was behind on updates. It also failed on a vendored setuptools that only pip needed. The fix was to apply the Debian security updates at build time and remove pip from the runtime (commit `f9beb77`).
+Example from this project: the python (now payments) image failed this gate on HIGH OpenSSL, zstd and glibc CVEs that already had fixes, because the base image was behind on updates. It also failed on a vendored setuptools that only pip needed. The fix was to apply the Debian security updates at build time and remove pip from the runtime (commit `f9beb77`).
 
 ---
 
@@ -510,7 +510,7 @@ A gate is only trustworthy once you have seen it fail. On a throwaway branch, tr
 | Break it like this | Fails at |
 |---|---|
 | commit a fake AWS key in a service file | 3 · Gitleaks |
-| add `eval(input())` in the python app | 6 · Semgrep / Bandit |
+| add `eval(input())` in the payments app | 6 · Semgrep / Bandit |
 | pin an old vulnerable dependency (e.g. an old `requests`) | 8 · pip-audit / Trivy fs |
 | remove `USER` from a Dockerfile | 9 · Checkov |
 | switch a runtime base image to an old, unpatched tag | 11 · Trivy image |

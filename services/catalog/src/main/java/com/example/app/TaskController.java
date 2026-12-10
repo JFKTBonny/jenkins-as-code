@@ -27,7 +27,7 @@ public class TaskController {
 
     @GetMapping("/")
     public Map<String, String> index() {
-        return Map.of("service", "spring-app", "docs", "/api/tasks");
+        return Map.of("service", "catalog", "docs", "/api/tasks");
     }
 
     @GetMapping("/health")

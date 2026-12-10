@@ -135,7 +135,7 @@ JCasC/
 - `jobs/`: Job DSL scripts loaded by JCasC (agent smoke tests and the
   multibranch pipeline for this repository).
 - `nginx/`: reverse-proxy configuration.
-- `services/`: sample applications built by the pipelines.
+- `services/`: the e-commerce microservices (gateway, catalog, inventory, orders, payments) and their shared infrastructure, built by the DevSecOps pipelines. See [ecommerce-architecture.md](ecommerce-architecture.md).
 - `Jenkinsfile`: PR validation pipeline (shellcheck, yamllint, structure).
 
 The Compose project name is fixed to `jcasc` in `docker-compose.yaml`,

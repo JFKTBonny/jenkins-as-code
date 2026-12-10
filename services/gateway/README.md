@@ -1,4 +1,4 @@
-# node-app — Node.js 24 / Express 5
+# gateway — Node.js 24 / Express 5
 
 Sample Tasks API used to exercise the DevSecOps `Jenkinsfile` in this folder.
 See the top-level README for the API, Jenkins setup, and how to trip each security gate.
@@ -20,6 +20,6 @@ npm test   # Jest + coverage + JUnit XML in reports/junit
 ## Container
 
 ```bash
-docker build -t node-app:dev .
-docker run --rm -p 8080:8080 --read-only --tmpfs /tmp node-app:dev
+docker build -t gateway:dev .
+docker run --rm -p 8080:8080 --read-only --tmpfs /tmp gateway:dev
 ```

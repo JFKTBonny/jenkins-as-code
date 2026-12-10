@@ -18,9 +18,9 @@ pipeline {
   }
 
   environment {
-    APP_NAME     = 'python-app'
+    APP_NAME     = 'payments'
     // Monorepo: this service lives here; stages run inside it via dir()
-    SERVICE_DIR = 'services/python'
+    SERVICE_DIR = 'services/payments'
     REGISTRY     = 'registry.example.com/team'
     IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
     STAGING_URL  = 'https://staging.example.com'

@@ -19,7 +19,7 @@ function createApp(store = new TaskStore()) {
   });
   app.use(express.json({ limit: '10kb' }));
 
-  app.get('/', (req, res) => res.json({ service: 'node-app', docs: '/api/tasks' }));
+  app.get('/', (req, res) => res.json({ service: 'gateway', docs: '/api/tasks' }));
   app.get('/health', (req, res) => res.json({ status: 'UP' }));
 
   app.get('/api/tasks', (req, res) => res.json(store.findAll()));

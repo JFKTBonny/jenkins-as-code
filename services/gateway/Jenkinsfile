@@ -18,9 +18,9 @@ pipeline {
   }
 
   environment {
-    APP_NAME     = 'node-app'
+    APP_NAME     = 'gateway'
     // Monorepo: this service lives here; stages run inside it via dir()
-    SERVICE_DIR = 'services/nodejs'
+    SERVICE_DIR = 'services/gateway'
     REGISTRY     = 'registry.example.com/team'
     IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
     STAGING_URL  = 'https://staging.example.com'

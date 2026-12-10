@@ -6,4 +6,4 @@ reports/
 .cache/
 coverage.out
 server
-go-app
+inventory

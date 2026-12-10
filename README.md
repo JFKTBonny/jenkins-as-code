@@ -32,7 +32,7 @@ This project provides a Jenkins controller, automated configuration, specialized
 - `nginx/` — Reverse-proxy configuration.
 - `plugins/` — Jenkins plugin list.
 - `scripts/` — Lifecycle and maintenance scripts.
-- `services/` — Sample applications built by the pipelines.
+- `services/` — E-commerce microservices (gateway, catalog, inventory, orders, payments), each with its DevSecOps pipeline. Design: [docs/ecommerce-architecture.md](docs/ecommerce-architecture.md).
 - `Dockerfile` — Jenkins controller image.
 - `docker-compose.yaml` — Container orchestration (Jenkins, nginx, Cloudflare Tunnel).
 - `Jenkinsfile` — Pull request validation (shellcheck, yamllint).

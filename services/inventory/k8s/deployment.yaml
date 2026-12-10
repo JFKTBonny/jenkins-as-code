@@ -1,12 +1,12 @@
-# Hardened Deployment + Service for go-app.
+# Hardened Deployment + Service for inventory.
 # Apply per environment:  kubectl apply -n staging -f k8s/
-# The pipeline then rolls out new images with:  kubectl set image deployment/go-app app=<image>
+# The pipeline then rolls out new images with:  kubectl set image deployment/inventory app=<image>
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: go-app
+  name: inventory
   labels:
-    app: go-app
+    app: inventory
   annotations:
     # Namespace comes from `kubectl -n`, and the pipeline sets the image tag at deploy time
     checkov.io/skip1: CKV_K8S_21=Namespace is supplied with kubectl -n per environment
@@ -15,11 +15,11 @@ spec:
   replicas: 2
   selector:
     matchLabels:
-      app: go-app
+      app: inventory
   template:
     metadata:
       labels:
-        app: go-app
+        app: inventory
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -31,7 +31,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app                      # the pipeline targets this container name
-          image: registry.example.com/team/go-app:1.0.0
+          image: registry.example.com/team/inventory:1.0.0
           imagePullPolicy: Always
           ports:
             - name: http
@@ -75,15 +75,15 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: go-app
+  name: inventory
   labels:
-    app: go-app
+    app: inventory
   annotations:
     checkov.io/skip1: CKV_K8S_21=Namespace is supplied with kubectl -n per environment
 spec:
   type: ClusterIP
   selector:
-    app: go-app
+    app: inventory
   ports:
     - name: http
       port: 80
@@ -93,15 +93,15 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: go-app
+  name: inventory
   labels:
-    app: go-app
+    app: inventory
   annotations:
     checkov.io/skip1: CKV_K8S_21=Namespace is supplied with kubectl -n per environment
 spec:
   podSelector:
     matchLabels:
-      app: go-app
+      app: inventory
   policyTypes: ["Ingress", "Egress"]
   ingress:
     - ports:

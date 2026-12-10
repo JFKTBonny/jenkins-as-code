@@ -3,7 +3,7 @@
 const request = require('supertest');
 const { createApp } = require('../src/app');
 
-describe('node-app', () => {
+describe('gateway', () => {
   let app;
 
   beforeEach(() => {
@@ -11,7 +11,7 @@ describe('node-app', () => {
   });
 
   test('index and health respond', async () => {
-    await request(app).get('/').expect(200, { service: 'node-app', docs: '/api/tasks' });
+    await request(app).get('/').expect(200, { service: 'gateway', docs: '/api/tasks' });
     await request(app).get('/health').expect(200, { status: 'UP' });
   });
 

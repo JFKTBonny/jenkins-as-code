@@ -1,5 +1,5 @@
 {
-  "name": "node-app",
+  "name": "gateway",
   "version": "1.0.0",
   "description": "Sample Tasks API for the DevSecOps pipeline",
   "private": true,

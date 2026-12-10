@@ -1,15 +1,20 @@
-# Sample apps for the DevSecOps Jenkinsfiles
+# E-commerce microservices with DevSecOps Jenkinsfiles
 
-Five small, equivalent REST APIs, one per framework. Each folder is a ready-to-push repo
-with its matching `Jenkinsfile`, so every stage of the pipeline has real work to do.
+Five services that together make a small shop, one per framework, each with its own
+`Jenkinsfile`, so every stage of the pipeline has real work to do. The design (roles,
+checkout flow, RabbitMQ and Kafka contracts) is in
+[docs/ecommerce-architecture.md](../docs/ecommerce-architecture.md).
 
-| Folder | App name | Stack | Pipeline-specific tooling it exercises |
+> **Work in progress.** The folders already carry their shop names. Their code is still the
+> sample Tasks API described below until each service's step of the build plan lands.
+
+| Folder (= app name, Jenkins job, Sonar project, k8s Deployment) | Role | Stack | Pipeline-specific tooling it exercises |
 |---|---|---|---|
-| `java-springboot/` | `spring-app` | Java 21, Spring Boot 3.5, Maven | JaCoCo, sonar-maven-plugin, OWASP Dependency-Check |
-| `nodejs/` | `node-app` | Node.js 24, Express 5, Helmet | Jest + jest-junit, npm audit |
-| `python/` | `python-app` | Python 3.13, Flask, Gunicorn | pytest-cov, Bandit, pip-audit |
-| `dotnet/` | `dotnet-app` | .NET 10 minimal API | xUnit, coverlet, dotnet-sonarscanner |
-| `golang/` | `go-app` | Go, standard library only | gotestsum, gosec, govulncheck |
+| `gateway/` | Storefront entry point, carts | Node.js 24, Express 5, Helmet | Jest + jest-junit, npm audit |
+| `catalog/` | Products and prices | Java 21, Spring Boot 3.5, Maven | JaCoCo, sonar-maven-plugin, OWASP Dependency-Check |
+| `inventory/` | Stock and reservations | Go, standard library only | gotestsum, gosec, govulncheck |
+| `orders/` | Checkout and order state | .NET 10 minimal API | xUnit, coverlet, dotnet-sonarscanner |
+| `payments/` | Fake payment provider | Python 3.13, Flask, Gunicorn | pytest-cov, Bandit, pip-audit |
 
 ## What's in each app
 
@@ -24,7 +29,7 @@ with its matching `Jenkinsfile`, so every stage of the pipeline has real work to
 └── README.md                   # run / test / container commands
 ```
 
-## The API (identical in all five)
+## The current API (identical in all five, until each is rewritten)
 
 | Method | Path | Result |
 |---|---|---|
@@ -59,11 +64,16 @@ docker compose down
 
 | Service | URL (127.0.0.1 only) |
 |---|---|
-| dotnet | http://localhost:8081 |
-| golang | http://localhost:8082 |
-| java-springboot | http://localhost:8083 |
-| nodejs | http://localhost:8084 |
-| python | http://localhost:8085 |
+| orders | http://localhost:8081 |
+| inventory | http://localhost:8082 |
+| catalog | http://localhost:8083 |
+| gateway | http://localhost:8084 |
+| payments | http://localhost:8085 |
+| RabbitMQ management UI | http://localhost:15672 (user and password from `.env`) |
+
+Postgres, Redis and Kafka are not published: they sit on the internal `shop-data`
+network. Copy `.env.example` to `.env` first (the file explains how to generate the
+passwords).
 
 ## How each stage is satisfied
 

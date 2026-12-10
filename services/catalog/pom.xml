@@ -14,15 +14,15 @@
   </parent>
 
   <groupId>com.example</groupId>
-  <artifactId>spring-app</artifactId>
+  <artifactId>catalog</artifactId>
   <version>1.0.0</version>
-  <name>spring-app</name>
+  <name>catalog</name>
   <description>Sample Tasks API for the DevSecOps pipeline</description>
 
   <properties>
     <java.version>21</java.version>
     <!-- Read by `mvn sonar:sonar` in the pipeline -->
-    <sonar.projectName>spring-app</sonar.projectName>
+    <sonar.projectName>catalog</sonar.projectName>
     <sonar.coverage.exclusions>**/Application.java</sonar.coverage.exclusions>
   </properties>
 

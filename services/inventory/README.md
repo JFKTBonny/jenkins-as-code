@@ -1,4 +1,4 @@
-# go-app — Go / net/http (standard library only)
+# inventory — Go / net/http (standard library only)
 
 Sample Tasks API used to exercise the DevSecOps `Jenkinsfile` in this folder.
 See the top-level README for the API, Jenkins setup, and how to trip each security gate.
@@ -20,6 +20,6 @@ go test -race -cover ./...
 ## Container
 
 ```bash
-docker build -t go-app:dev .
-docker run --rm -p 8080:8080 --read-only --tmpfs /tmp go-app:dev
+docker build -t inventory:dev .
+docker run --rm -p 8080:8080 --read-only --tmpfs /tmp inventory:dev
 ```

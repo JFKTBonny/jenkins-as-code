@@ -11,7 +11,7 @@ def client():
 
 
 def test_index_and_health(client):
-    assert client.get("/").get_json() == {"service": "python-app", "docs": "/api/tasks"}
+    assert client.get("/").get_json() == {"service": "payments", "docs": "/api/tasks"}
     res = client.get("/health")
     assert res.status_code == 200
     assert res.get_json() == {"status": "UP"}

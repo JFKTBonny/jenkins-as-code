@@ -33,9 +33,9 @@ pipeline {
   }
 
   environment {
-    APP_NAME     = 'spring-app'
+    APP_NAME     = 'catalog'
     // Monorepo: this service lives here; stages run inside it via dir()
-    SERVICE_DIR = 'services/java-springboot'
+    SERVICE_DIR = 'services/catalog'
     REGISTRY     = 'registry.example.com/team'
     IMAGE        = "${REGISTRY}/${APP_NAME}:${env.BUILD_NUMBER}"
     STAGING_URL  = 'https://staging.example.com'

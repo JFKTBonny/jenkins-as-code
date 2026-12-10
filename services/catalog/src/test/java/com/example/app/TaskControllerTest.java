@@ -26,7 +26,7 @@ class TaskControllerTest {
 
     @Test
     void indexAndHealthRespond() throws Exception {
-        mvc.perform(get("/")).andExpect(status().isOk()).andExpect(jsonPath("$.service", is("spring-app")));
+        mvc.perform(get("/")).andExpect(status().isOk()).andExpect(jsonPath("$.service", is("catalog")));
         mvc.perform(get("/health")).andExpect(status().isOk()).andExpect(jsonPath("$.status", is("UP")));
     }
 

@@ -1,5 +1,10 @@
 # Services DevSecOps Pipelines
 
+> **Renamed on 2026-12-10.** The folders, jobs and app names now say what each service does:
+> `dotnet` → `orders`, `golang` → `inventory`, `java-springboot` → `catalog`,
+> `nodejs` → `gateway`, `python` → `payments` (see [ecommerce-architecture.md](ecommerce-architecture.md)).
+> This page is the record of how the pipelines were made green, so it keeps the old names.
+
 How the five sample services in `services/` (dotnet, golang,
 java-springboot, nodejs, python) were made to run their own DevSecOps
 pipelines on this Jenkins. Covered here: the tools, credentials, directories

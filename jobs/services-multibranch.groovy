@@ -4,7 +4,7 @@
 //
 // main is not built yet: its stages push to a registry and deploy to
 // Kubernetes, and both are still placeholders.
-def services = ['dotnet', 'golang', 'java-springboot', 'nodejs', 'python']
+def services = ['catalog', 'gateway', 'inventory', 'orders', 'payments']
 
 folder('services') {
     displayName('Services')

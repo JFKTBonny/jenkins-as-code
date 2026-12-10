@@ -1,4 +1,4 @@
-// Command go-app is a sample Tasks API for the DevSecOps pipeline.
+// Command inventory is a sample Tasks API for the DevSecOps pipeline.
 package main
 
 import (
@@ -30,7 +30,7 @@ func main() {
 	srv := newServer(":"+strconv.Itoa(port), NewTaskStore())
 
 	go func() {
-		log.Printf("go-app listening on port %d", port) // #nosec G706 -- port is a validated integer, not free text
+		log.Printf("inventory listening on port %d", port) // #nosec G706 -- port is a validated integer, not free text
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("server error: %v", err)
 		}

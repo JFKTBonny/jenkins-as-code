@@ -1,3 +1,3 @@
-module example.com/go-app
+module example.com/inventory
 
 go 1.24

@@ -1,4 +1,4 @@
-# dotnet-app — .NET 10 / ASP.NET Core minimal API
+# orders — .NET 10 / ASP.NET Core minimal API
 
 Sample Tasks API used to exercise the DevSecOps `Jenkinsfile` in this folder.
 See the top-level README for the API, Jenkins setup, and how to trip each security gate.
@@ -20,6 +20,6 @@ dotnet test
 ## Container
 
 ```bash
-docker build -t dotnet-app:dev .
-docker run --rm -p 8080:8080 --read-only --tmpfs /tmp dotnet-app:dev
+docker build -t orders:dev .
+docker run --rm -p 8080:8080 --read-only --tmpfs /tmp orders:dev
 ```
