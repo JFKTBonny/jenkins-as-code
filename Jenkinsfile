@@ -40,7 +40,7 @@ pipeline {
                     echo "Validating shell scripts..."
 
                     . .lint-venv/bin/activate
-                    find scripts -type f -name "*.sh" \
+                    find scripts services/infra -type f -name "*.sh" \
                         -print0 | xargs -0 -r shellcheck -S warning
 
                     echo "All shell scripts passed shellcheck."
@@ -54,7 +54,7 @@ pipeline {
                     set -e
 
                     . .lint-venv/bin/activate
-                    yamllint casc docker-compose.yaml .yamllint
+                    yamllint casc docker-compose.yaml services/compose.yaml .yamllint
 
                     echo "YAML files passed yamllint."
                 '''
