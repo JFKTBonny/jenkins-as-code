@@ -1,9 +1,9 @@
 # ---- build stage ------------------------------------------------------------
 FROM golang:1.26-bookworm AS build
 WORKDIR /src
-COPY go.mod ./
-RUN go mod download
-COPY *.go ./
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
+COPY *.go schema.sql ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/server .
 
 # ---- runtime stage: distroless, no shell, no package manager ----------------

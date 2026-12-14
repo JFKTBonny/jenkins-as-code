@@ -1,4 +1,5 @@
-// Command inventory is a sample Tasks API for the DevSecOps pipeline.
+// Command inventory keeps the Afro Market stock: reservations for orders
+// waiting for their payment, settled by the orders.events Kafka topic.
 package main
 
 import (
@@ -12,6 +13,9 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/segmentio/kafka-go"
 )
 
 func main() {
@@ -27,7 +31,43 @@ func main() {
 		os.Exit(probe(healthURL(port)))
 	}
 
-	srv := newServer(":"+strconv.Itoa(port), NewTaskStore())
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("database config: %v", err)
+	}
+	defer pool.Close()
+	store := NewPgStore(pgxDB{pool})
+	if err := waitFor(ctx, "postgres", func(c context.Context) error { return store.Migrate(c) }); err != nil {
+		log.Fatal(err)
+	}
+
+	reader := kafka.NewReader(kafka.ReaderConfig{
+		Brokers:     cfg.KafkaBrokers,
+		GroupID:     "inventory",
+		Topic:       "orders.events",
+		StartOffset: kafka.FirstOffset,
+		MaxWait:     time.Second,
+	})
+	defer reader.Close()
+	fetch := func(c context.Context) (Message, error) {
+		m, err := reader.FetchMessage(c)
+		return Message{Value: m.Value, Commit: func(c context.Context) error { return reader.CommitMessages(c, m) }}, err
+	}
+	go RunConsumer(ctx, store, fetch, 2*time.Second)
+	go RunExpiry(ctx, store, 30*time.Second, time.Now)
+
+	srv := newServer(":"+strconv.Itoa(port), NewRouter(store, Config{
+		AdminToken:     cfg.AdminToken,
+		ReservationTTL: cfg.ReservationTTL,
+	}))
 
 	go func() {
 		log.Printf("inventory listening on port %d", port) // #nosec G706 -- port is a validated integer, not free text
@@ -37,22 +77,20 @@ func main() {
 	}()
 
 	// Graceful shutdown for Kubernetes rolling updates
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-	<-stop
+	<-ctx.Done()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
+	if err := srv.Shutdown(shutdown); err != nil {
 		log.Printf("shutdown error: %v", err)
 	}
 }
 
 // newServer sets explicit timeouts (gosec G112/G114: no unbounded http.ListenAndServe).
-func newServer(addr string, store *TaskStore) *http.Server {
+func newServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
-		Handler:           NewRouter(store),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

@@ -1,25 +1,23 @@
-# inventory — Go / net/http (standard library only)
+# inventory — Go
 
-Sample Tasks API used to exercise the DevSecOps `Jenkinsfile` in this folder.
-See the top-level README for the API, Jenkins setup, and how to trip each security gate.
+Stock and reservations of the Afro Market, in Postgres (database `inventory`). A reservation
+holds stock for an order until its payment answer: `OrderPaid` (Kafka) commits it,
+`OrderCancelled` releases it, and after 15 minutes without an answer it expires.
+Reservations are all or nothing and can never oversell: the stock update is conditional
+(`available >= quantity`) under the row lock, and products are locked in id order.
 
-## Run locally
+| Path | What it does |
+|---|---|
+| `GET /stock`, `GET /stock/{productId}` | `{productId, available, reserved}` |
+| `POST /reservations` | `{orderId, items:[{productId, quantity}]}` → `201`, `200` for the same order again, `409` with the short `productId` |
+| `POST /stock/{productId}/restock` | `{quantity}`, admin only (`X-Admin-Token`) |
+| `GET /health`, `GET /ready` | Liveness; readiness (database reachable) |
 
-```bash
-go run .
-curl -s localhost:8080/health
-curl -s -X POST localhost:8080/api/tasks -H 'Content-Type: application/json' -d '{"title":"hello"}'
-```
+Environment: `INVENTORY_DB_URL`, `KAFKA_BOOTSTRAP_SERVERS`, `INTERNAL_API_TOKEN`,
+`RESERVATION_TTL` (default `15m`). The schema (`schema.sql`) is applied at start-up.
 
 ## Test
 
 ```bash
-go test -race -cover ./...
-```
-
-## Container
-
-```bash
-docker build -t inventory:dev .
-docker run --rm -p 8080:8080 --read-only --tmpfs /tmp inventory:dev
+go test -race -cover ./...    # handlers on a fake store; the SQL pinned with a scripted fake DB
 ```
