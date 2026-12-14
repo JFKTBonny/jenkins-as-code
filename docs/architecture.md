@@ -79,15 +79,36 @@ inside this network. Port 50000 is not published on the host.
 - Enabled with `COMPOSE_PROFILES=tunnel` and `CLOUDFLARE_TUNNEL_TOKEN`
   in `.env`.
 
+### Afro Market shop (second public site)
+
+The e-commerce services built by the pipelines also run on this host, as a
+separate Compose project (`shop`, file `services/compose.yaml`):
+
+- Public endpoint: `https://afro-shop.bonnyzone.site/`, through a **second
+  tunnel** with its own token (`SHOP_TUNNEL_TOKEN` in `services/.env`),
+  routed to the shop's gateway (`gateway:8080`). Local: `http://localhost:8084/`.
+- Its own networks (`shop-edge`, `shop-services`, `shop-data`). No shop
+  container is on `jenkins-network` or mounts the Docker socket, so the
+  public shop has no path into Jenkins.
+- Design and operations: [ecommerce-architecture.md](ecommerce-architecture.md)
+  and [services/README.md](../services/README.md).
+
 ```text
-Browser / GitHub webhook
-        │ HTTPS
-        ▼
-Cloudflare edge (bonnyzone.site, optional Cloudflare Access login)
-        ▲ outbound tunnel
-        │
-cloudflared ──HTTPS──▶ nginx ──HTTP──▶ Jenkins controller ──▶ Docker agents
-                  (jenkins-network)
+Jenkins                                         Afro Market shop
+
+Browser / GitHub webhook                        Shoppers
+        │ HTTPS                                     │ HTTPS
+        ▼                                           ▼
+Cloudflare edge (bonnyzone.site,                Cloudflare edge (afro-shop.bonnyzone.site)
+optional Cloudflare Access login)                   ▲ outbound tunnel, its own token
+        ▲ outbound tunnel                           │
+        │                                       cloudflared (shop-edge)
+cloudflared                                         │ HTTP
+        │ HTTPS                                     ▼
+        ▼                                       gateway ──▶ catalog, inventory, orders,
+nginx ──HTTP──▶ Jenkins controller ──▶ agents               payments (shop-services);
+           (jenkins-network)                                Postgres, Redis, RabbitMQ,
+                                                            Kafka (shop-data)
 ```
 
 ## 3. Persistent Storage
@@ -158,7 +179,8 @@ directory is called.
    scripts in `jobs/`.
 3. Jenkins initializes authentication and authorization.
 4. Users and GitHub webhooks reach Jenkins through Cloudflare, the tunnel
-   and nginx.
+   and nginx. Shoppers reach the Afro Market shop through its own tunnel;
+   that stack is started separately, from `services/`.
 5. Docker Cloud provisions agents when jobs request matching labels.
 6. Agents execute workloads and terminate when no longer needed.
 7. Jenkins data persists in the named Docker volume.

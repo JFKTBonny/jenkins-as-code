@@ -214,6 +214,26 @@ docker compose logs --tail=50 cloudflared
   `HTTPS` `jenkins-proxy:443` with origin server name `bonnyzone.site`.
 - Cloudflare error 526: the origin certificate is invalid or expired.
 
+### The shop (afro-shop.bonnyzone.site)
+
+The shop's tunnel belongs to the `services/` stack. Run these from `services/`:
+
+```bash
+docker compose --profile tunnel ps cloudflared gateway
+docker compose --profile tunnel logs --tail=50 cloudflared
+curl -s http://localhost:8084/ready      # {"status":"READY"}
+```
+
+- Cloudflare error 502: the tunnel's public hostname must point to
+  `HTTP` → `gateway:8080`, and the gateway must be healthy.
+- The page loads but the basket or sign-in does not work: the site was
+  opened over `http://`, and the browser dropped the HTTPS-only session
+  cookie. Turn on **Always Use HTTPS** in Cloudflare (SSL/TLS → Edge
+  Certificates).
+- `/ready` answers `DATABASE_DOWN` on an older Postgres volume: create the
+  `gateway` database once with
+  `docker compose exec postgres sh /docker-entrypoint-initdb.d/01-service-databases.sh`.
+
 ## 11. GitHub Webhooks Are Rejected
 
 In GitHub → Settings → Webhooks → Recent Deliveries, a `403` or a

@@ -12,6 +12,7 @@ This project provides a Jenkins controller, automated configuration, specialized
 - **Persistent Storage:** Jenkins home stored in a Docker named volume.
 - **HTTPS Reverse Proxy:** nginx terminates TLS with a Let's Encrypt certificate.
 - **Public Access:** Cloudflare Tunnel publishes `https://bonnyzone.site/jenkins/` without opening router ports.
+- **Demo shop:** the Afro Market e-commerce services run beside Jenkins (`services/compose.yaml`) and are published at `https://afro-shop.bonnyzone.site/` through a tunnel of their own. See [services/README.md](services/README.md).
 - **Lifecycle Automation:** Deployment, validation, backup, restore, and service management scripts.
 
 ## Jenkins Agents

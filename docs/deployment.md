@@ -122,6 +122,19 @@ GitHub webhook settings:
 - Content type: `application/json`
 - Secret: the value of `GITHUB_WEBHOOK_SECRET` from `.env`
 
+### The Afro Market shop
+
+The demo shop has its own stack and its own tunnel. It is started from
+`services/`, not by `scripts/start.sh`:
+
+```bash
+cd services
+docker compose --profile tunnel up -d    # needs SHOP_TUNNEL_TOKEN in services/.env
+```
+
+Full steps, including Cloudflare's **Always Use HTTPS** setting, are in
+[services/README.md](../services/README.md#put-the-shop-on-the-internet-cloudflare-tunnel).
+
 ## 7. TLS Certificate Renewal
 
 The certificate is a Let's Encrypt wildcard (`*.bonnyzone.site`) issued
