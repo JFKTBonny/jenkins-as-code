@@ -28,7 +28,9 @@ and keeps the basket. Orders are filed under a hash of the account id, so a shop
 same orders on every device; guests keep theirs per browser.
 
 Environment: `REDIS_URL`, `GATEWAY_DB_URL`, `CATALOG_URL`, `INVENTORY_URL`, `ORDERS_URL`
-(required), `ADMIN_PASSWORD`, `INTERNAL_API_TOKEN`, `COOKIE_SECURE` (`true` behind HTTPS).
+(required), `ADMIN_PASSWORD`, `INTERNAL_API_TOKEN`, `COOKIE_SECURE` (`true` behind HTTPS),
+`TRUST_PROXY` (Express "trust proxy": e.g. `uniquelocal` behind the Cloudflare tunnel, so
+rate limits count visitors, not the proxy).
 
 ## Test
 

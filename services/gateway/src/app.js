@@ -37,6 +37,7 @@ function createApp({
   accounts,
   adminPassword = '',
   secureCookies = false,
+  trustProxy = false,
   logger = console,
 }) {
   // Session cookies are SameSite=Strict, and every POST/PUT/DELETE must carry
@@ -45,6 +46,9 @@ function createApp({
   // nosemgrep: javascript.express.security.audit.express-check-csurf-middleware-usage.express-check-csurf-middleware-usage
   const app = express();
   app.disable('x-powered-by');
+  // Behind a proxy (the Cloudflare tunnel), req.ip comes from X-Forwarded-For
+  // sent by the trusted hops only, so rate limits count each visitor, not the proxy.
+  app.set('trust proxy', trustProxy);
 
   app.use(
     helmet({

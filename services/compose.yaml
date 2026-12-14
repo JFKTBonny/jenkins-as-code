@@ -15,6 +15,7 @@
 # writable /tmp, every Linux capability dropped, no privilege escalation,
 # and the same CPU/memory limits. Only the gateway is published, on
 # 127.0.0.1:8084; 8090 (Jenkins) and 9000 (SonarQube) are left alone.
+# To reach the shop from the internet, see the optional "cloudflared" service.
 #
 # Infrastructure sits on the "data" network, which is internal: it has no
 # route to the outside, and nothing on it is published except the RabbitMQ
@@ -53,10 +54,16 @@ services:
       GATEWAY_DB_URL: postgres://gateway:${GATEWAY_DB_PASSWORD:?set it in services/.env}@postgres:5432/gateway
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set it in services/.env}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set it in services/.env}
-      COOKIE_SECURE: "false"      # plain HTTP on localhost; "true" behind TLS
+      # "true" once the shop is served over HTTPS (the Cloudflare tunnel). Browsers
+      # treat http://localhost as secure, so local access keeps working either way.
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # Requests from private addresses (the cloudflared container) are trusted to
+      # say who the visitor is (X-Forwarded-For), so rate limits count per visitor,
+      # not per tunnel.
+      TRUST_PROXY: uniquelocal
     ports:
       - "127.0.0.1:8084:8080"
-    networks: [services, data]
+    networks: [services, data, edge]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -156,6 +163,28 @@ services:
     cpus: 0.25
     mem_limit: 128m
 
+
+  # --- Internet access (optional) ---------------------------------------------
+  # Cloudflare Tunnel: an outbound-only connection to Cloudflare, so the shop
+  # can be reached over HTTPS without opening a port on the router. Started
+  # only with the "tunnel" profile, once SHOP_TUNNEL_TOKEN is set in .env:
+  #
+  #   docker compose --profile tunnel up -d      (or COMPOSE_PROFILES=tunnel in .env)
+  #
+  # The public hostname -> http://gateway:8080 route is set in the Cloudflare
+  # dashboard (Zero Trust -> Networks -> Tunnels -> this tunnel -> Public hostname).
+  cloudflared:
+    <<: *hardening
+    image: cloudflare/cloudflared:2026.12.0
+    profiles: [tunnel]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${SHOP_TUNNEL_TOKEN:-}   # set in services/.env; cloudflared refuses to start without it
+    networks: [edge]
+    depends_on:
+      gateway: { condition: service_healthy }
+    cpus: 0.25
+    mem_limit: 128m
   # --- Infrastructure -------------------------------------------------------
 
   postgres:
@@ -338,6 +367,9 @@ volumes:
 networks:
   services:
     name: shop-services
+  # cloudflared and the gateway only: the tunnel reaches nothing else.
+  edge:
+    name: shop-edge
   # Databases and brokers: no route to the outside world.
   data:
     name: shop-data

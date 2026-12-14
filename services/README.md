@@ -74,6 +74,30 @@ docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-s
 docker compose logs -f payments-worker orders
 ```
 
+### Put the shop on the internet (Cloudflare Tunnel)
+
+The optional `cloudflared` service connects out to Cloudflare, so the shop gets a public
+HTTPS address without opening any port on the router. It sits on its own `shop-edge`
+network with the gateway, and can reach nothing else.
+
+1. In the Cloudflare dashboard: **Zero Trust → Networks → Tunnels → Create a tunnel →
+   Cloudflared**. Give it a name of its own (not the Jenkins tunnel) and copy the token
+   from the `docker run` command it shows.
+2. In the tunnel's **Public hostname** tab, route a hostname, for example
+   `shop.bonnyzone.site`, to the service `HTTP` → `gateway:8080`.
+3. In `services/.env`, set `SHOP_TUNNEL_TOKEN=<token>` and `COOKIE_SECURE=true` (the
+   session cookie is then only sent over HTTPS).
+4. Start the shop with the tunnel:
+
+   ```bash
+   docker compose --profile tunnel up -d    # or add COMPOSE_PROFILES=tunnel to .env
+   docker compose logs cloudflared          # "Registered tunnel connection" x4
+   ```
+
+Before sharing the address, set a strong `ADMIN_PASSWORD`: the back-office is reachable
+too. The gateway trusts `X-Forwarded-For` only from private addresses (the tunnel), so
+rate limits count each visitor. Payments stay fake: the shop never handles real cards.
+
 ## How each stage is satisfied
 
 | Pipeline stage | What the app provides |

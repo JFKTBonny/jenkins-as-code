@@ -147,6 +147,24 @@ describe('sign in and out', () => {
     expect(statuses.slice(0, 10).every((s) => s === 401)).toBe(true);
     expect(statuses[10]).toBe(429);
   });
+
+  test('behind a trusted proxy, each visitor has their own limit', async () => {
+    const { app } = setup({ trustProxy: 'loopback' });
+    const attempt = async (ip) => {
+      const agent = request.agent(app);
+      const csrf = (await agent.get('/api/session').set('X-Forwarded-For', ip)).body.csrfToken;
+      return (
+        await agent
+          .post('/api/auth/signin')
+          .set('X-Forwarded-For', ip)
+          .set('X-CSRF-Token', csrf)
+          .send({ email: 'a@b.co', password: 'whatever1' })
+      ).status;
+    };
+    for (let i = 0; i < 10; i++) await attempt('203.0.113.7');
+    expect(await attempt('203.0.113.7')).toBe(429);
+    expect(await attempt('198.51.100.20')).toBe(401); // another visitor is not locked out
+  });
 });
 
 describe('orders follow the shopper', () => {

@@ -19,6 +19,12 @@ function required(name) {
   return env[name];
 }
 
+/** Express "trust proxy" from the environment: unset means trust no proxy. */
+function trustProxySetting(value) {
+  if (!value || value === 'false') return false;
+  return /^\d+$/.test(value) ? Number(value) : value;
+}
+
 const redis = createClient({ url: required('REDIS_URL') });
 redis.on('error', (err) => console.warn(`redis: ${err.message}`));
 
@@ -37,6 +43,8 @@ const app = createApp({
   }),
   adminPassword: env.ADMIN_PASSWORD || '',
   secureCookies: env.COOKIE_SECURE === 'true',
+  // e.g. "uniquelocal" (compose: the cloudflared container), "loopback", a hop count or a CIDR list
+  trustProxy: trustProxySetting(env.TRUST_PROXY),
 });
 
 /** Retries until Postgres answers: in compose and Kubernetes it may start after the gateway. */
