@@ -9,7 +9,7 @@ and Kafka contracts) is in [docs/ecommerce-architecture.md](../docs/ecommerce-ar
 
 | Folder (= app name, Jenkins job, Sonar project, k8s Deployment) | Role | Stack | Talks to | Pipeline-specific tooling |
 |---|---|---|---|---|
-| `gateway/` | Storefront + back-office UI, sessions, basket, cache, rate limits | Node.js 24, Express 5, Helmet | Redis; catalog, inventory, orders (REST) | Jest + jest-junit, npm audit |
+| `gateway/` | Storefront + back-office UI, shopper accounts, sessions, basket, cache, rate limits | Node.js 24, Express 5, Helmet | Redis; Postgres (accounts); catalog, inventory, orders (REST) | Jest + jest-junit, npm audit |
 | `catalog/` | Products, prices, sold counts | Java 21, Spring Boot 4, Flyway | Postgres; Kafka `orders.events` | JaCoCo, sonar-maven-plugin, OWASP Dependency-Check |
 | `inventory/` | Stock, reservations, expiry, restock | Go, pgx, kafka-go | Postgres; Kafka `orders.events` | gotestsum, gosec, govulncheck |
 | `orders/` | Checkout, order states, outbox, stats | .NET 10, EF Core (Npgsql) | Postgres; catalog, inventory (REST); RabbitMQ; Kafka | xUnit, coverlet, dotnet-sonarscanner |
@@ -34,6 +34,7 @@ and Kafka contracts) is in [docs/ecommerce-architecture.md](../docs/ecommerce-ar
 | `#/` | The market: products by category, stock badges ("Only 4 left", "Sold out") |
 | `#/cart`, `#/checkout` | Basket, delivery details, test payment method (approved / declined / insufficient funds) |
 | `#/orders`, `#/orders/{id}` | My orders, and a live progress view of one order |
+| `#/signup`, `#/signin`, `#/account` | Shopper accounts: signed in, your orders follow you to every device and checkout knows your name. Guests can still buy |
 | `#/admin` | Back-office (password `ADMIN_PASSWORD`): revenue, orders today, average basket, 7-day revenue chart, order states, best sellers, low-stock alerts with restock, latest orders, full inventory |
 
 Plain HTML, CSS and one ES module in `gateway/public/`: no framework and no build step, and a
@@ -52,7 +53,7 @@ cp .env.example .env                 # then set a random value for every passwor
 docker compose up -d --build
 docker compose ps                    # wait until all services are (healthy)
 xdg-open http://localhost:8084       # the storefront; the back-office is at #/admin
-../scripts/ecommerce-e2e.sh          # 14 end-to-end checks through the gateway
+../scripts/ecommerce-e2e.sh          # 17 end-to-end checks through the gateway
 docker compose down                  # add -v to also delete the data
 ```
 
@@ -141,8 +142,9 @@ Checked on 2026-12-14, each service in its pipeline's build image, then the whol
 - A SonarQube analysis of each service (same scanners as the pipelines, temporary project keys)
   reported 0 issues, 0 hotspots and 0% duplication.
 - `docker compose up` brings all 10 containers to healthy, and `scripts/ecommerce-e2e.sh` passes
-  its 14 checks: approved and declined payments, stock committed and released through Kafka,
-  sold counts updated, idempotent retry, over-stock refused, back-office figures.
+  its 17 checks: approved and declined payments, stock committed and released through Kafka,
+  sold counts updated, idempotent retry, over-stock refused, back-office figures, sign-up,
+  one account per email, and an order found again on a second browser after signing in.
 
 ## Known gaps
 

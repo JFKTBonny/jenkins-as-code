@@ -1,7 +1,7 @@
 'use strict';
 
 const express = require('express');
-const { customerRef } = require('./session');
+const { customerRef, sessionView } = require('./session');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KEY = /^[\w-]{8,64}$/;
@@ -52,14 +52,7 @@ function shopRoutes({ store, services, limits }) {
     };
   };
 
-  router.get('/session', async (req, res) => {
-    const cart = await store.getCart(req.sid);
-    res.json({
-      csrfToken: req.session.csrf,
-      isAdmin: req.session.admin === true,
-      cartCount: Object.values(cart).reduce((n, q) => n + q, 0),
-    });
-  });
+  router.get('/session', async (req, res) => res.json(await sessionView(req, store)));
 
   router.get('/categories', async (req, res) => {
     res.json(
@@ -130,7 +123,7 @@ function shopRoutes({ store, services, limits }) {
     if (items.length === 0) return res.status(400).json({ error: 'your basket is empty' });
 
     const result = await services.placeOrder(
-      { customerRef: customerRef(req.sid), items, paymentToken: token, shipping: { name, city, country } },
+      { customerRef: customerRef(req), items, paymentToken: token, shipping: { name, city, country } },
       key,
     );
     if (result.status !== 202) return relay(res, result);
@@ -141,15 +134,15 @@ function shopRoutes({ store, services, limits }) {
   });
 
   router.get('/orders', async (req, res) => {
-    const result = await services.customerOrders(customerRef(req.sid));
+    const result = await services.customerOrders(customerRef(req));
     return result.status === 200 ? res.json(result.body) : relay(res, result);
   });
 
   router.get('/orders/:id', async (req, res) => {
     if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'not found' });
     const result = await services.order(req.params.id);
-    // Only the session that placed the order may see it: anything else is a 404, not a 403
-    if (result.status !== 200 || result.body.customerRef !== customerRef(req.sid)) {
+    // Only the shopper who placed the order may see it: anything else is a 404, not a 403
+    if (result.status !== 200 || result.body.customerRef !== customerRef(req)) {
       return res.status(404).json({ error: 'not found' });
     }
     return res.json(result.body);

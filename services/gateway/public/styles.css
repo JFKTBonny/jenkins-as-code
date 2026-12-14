@@ -525,3 +525,12 @@ details summary { cursor: pointer; color: var(--text-2); font-size: 0.85rem; mar
 .dash-grid h2:not(:first-child) { margin-top: 1.5rem; }
 .dash-grid + .panel, .panel + .panel { margin-top: 1rem; }
 .list .restock input { width: 4rem; }
+
+/* ---- sign in / sign up / account --------------------------------------- */
+.auth { max-width: 28rem; margin: 0 auto; }
+.auth .panel { margin-top: 1rem; }
+.auth-switch { margin-top: 1rem; text-align: center; }
+.small { font-size: 0.85rem; margin: -0.5rem 0 0; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.4rem 1rem; margin: 0 0 1rem; }
+.facts dt { color: var(--text-2); }
+.facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }

@@ -19,7 +19,9 @@ SHEA=a0000000-0000-4000-8000-000000000011
 DJEMBE=a0000000-0000-4000-8000-000000000016
 
 JAR="$(mktemp)"
-trap 'rm -f "$JAR"' EXIT
+LAPTOP="$JAR"
+PHONE="$(mktemp)" # a second browser, for the accounts check
+trap 'rm -f "$LAPTOP" "$PHONE"' EXIT
 CSRF=""
 pass=0
 
@@ -152,5 +154,42 @@ if [[ -n "$ADMIN_PASSWORD" ]]; then
 else
   echo "  (ADMIN_PASSWORD not set: back-office checks skipped)"
 fi
+
+# --- 5. accounts: sign up, orders on every device, sign in, sign out ------------
+api POST /auth/signout
+expect 200 "sign out"
+CSRF="$(jq -r .csrfToken <<<"$BODY")"
+[[ "$(jq -r '.account' <<<"$BODY")" == null && "$(jq -r .isAdmin <<<"$BODY")" == false ]] || fail "sign out left something behind: $BODY"
+ok "signing out starts a clean session (no account, no back-office, empty basket)"
+
+email="e2e-$(date +%s)-$RANDOM@example.com"
+password="e2e-$(openssl rand -hex 12)"
+credentials="$(jq -cn --arg e "$email" --arg p "$password" '{email: $e, password: $p}')"
+api POST /auth/signup "$(jq -c '. + {name: "Kofi Boateng"}' <<<"$credentials")"
+expect 201 "sign up"
+CSRF="$(jq -r .csrfToken <<<"$BODY")"
+ok "signed up as $(jq -r .account.email <<<"$BODY")"
+
+api POST /auth/signup "$(jq -c '. + {name: "Someone Else"}' <<<"$credentials")"
+expect 409 "a second account with the same email"
+ok "one account per email"
+
+api PUT "/cart/items/$SHEA" '{"quantity":1}'
+expect 200 "add to the basket while signed in"
+checkout tok_ok "e2e-$(date +%s)-$RANDOM"
+account_order="$(jq -r .id <<<"$BODY")"
+
+JAR="$PHONE"
+api GET /session
+CSRF="$(jq -r .csrfToken <<<"$BODY")"
+api POST /auth/signin "$(jq -c '.password = "not-the-password"' <<<"$credentials")"
+expect 401 "sign in with a wrong password"
+api POST /auth/signin "$credentials"
+expect 200 "sign in"
+CSRF="$(jq -r .csrfToken <<<"$BODY")"
+api GET /orders
+jq -e --arg id "$account_order" 'any(.[]; .id == $id)' <<<"$BODY" >/dev/null || fail "the order is not on the second device: $BODY"
+ok "signed in on a second browser: the order placed on the first one is there"
+JAR="$LAPTOP"
 
 echo "All $pass checks passed."

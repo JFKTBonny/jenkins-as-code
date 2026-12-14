@@ -34,7 +34,7 @@ Two rules follow from this:
 
 | Folder (was) | Service | Stack | Owns | Talks to |
 |---|---|---|---|---|
-| `gateway/` (`nodejs/`) | **gateway** | Node 24, Express 5 | Sessions and carts (Redis), the storefront and back-office UI | catalog, inventory, orders (REST); Redis |
+| `gateway/` (`nodejs/`) | **gateway** | Node 24, Express 5 | Shopper accounts (`gateway` DB), sessions and carts (Redis), the storefront and back-office UI | catalog, inventory, orders (REST); Redis; Postgres |
 | `catalog/` (`java-springboot/`) | **catalog** | Java 21, Spring Boot | Products, prices, sold counts (`catalog` DB) | Postgres; consumes Kafka `orders.events` |
 | `inventory/` (`golang/`) | **inventory** | Go | Stock and reservations (`inventory` DB) | Postgres; consumes Kafka `orders.events` |
 | `orders/` (`dotnet/`) | **orders** | .NET 10 | Orders, outbox (`orders` DB) | catalog, inventory (REST); RabbitMQ; produces Kafka `orders.events` |
@@ -125,7 +125,8 @@ Money is always an integer number of **cents** with a currency (`EUR`), never a 
 | gateway | `GET /api/categories`, `GET /api/products` | Proxies catalog, cached 30 s in Redis, with the stock (cached 5 s) merged in |
 | gateway | `GET/PUT/DELETE /api/cart`, `PUT /api/cart/items/{productId}` | Cart in Redis, key `cart:{sessionId}`, 7-day TTL. The session cookie is `HttpOnly`, `SameSite=Strict` and `Secure` behind TLS |
 | gateway | `POST /api/checkout` | Body `{"paymentToken":"tok_ok","shipping":{"name","city","country"}}` + `Idempotency-Key` → `202` order. A retry with the same key gets the same order |
-| gateway | `GET /api/orders`, `GET /api/orders/{id}` | Only the session's own orders. Orders stores `customerRef`, a SHA-256 of the session id, never the cookie itself |
+| gateway | `GET /api/orders`, `GET /api/orders/{id}` | Only the shopper's own orders. Orders stores `customerRef`, a SHA-256 of the account id (signed in) or of a random per-browser shopper id (guest), never the cookie itself |
+| gateway | `POST /api/auth/signup`, `/signin`, `/signout` | Shopper accounts (scrypt password hashes); the session id is rotated each time |
 | gateway | `POST /api/admin/login`, `GET /api/admin/dashboard`, `POST /api/admin/restock` | Back-office, password `ADMIN_PASSWORD`; the session id is rotated at login |
 | catalog | `GET /products`, `GET /products/{id}`, `GET /products?ids=a,b`, `?category=`, `?sort=bestsellers`, `GET /categories` | |
 | catalog | `POST /products`, `PUT /products/{id}` | Admin only, guarded by an internal token |

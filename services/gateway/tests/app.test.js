@@ -4,17 +4,26 @@ const request = require('supertest');
 const { createApp } = require('../src/app');
 const { createStore } = require('../src/store');
 const { UpstreamError } = require('../src/services');
-const { FakeRedis, fakeServices, ok, SHEA, DJEMBE } = require('./fakes');
+const { createAccounts } = require('../src/accounts');
+const { FakeRedis, FakePool, fakeServices, ok, SHEA, DJEMBE } = require('./fakes');
 
 const PASSWORD = 'correct horse battery staple';
 const SHIPPING = { name: 'Ama Mensah', city: 'Accra', country: 'Ghana' };
 
 function setup(options = {}) {
   const redis = new FakeRedis();
+  const pool = new FakePool();
   const services = fakeServices();
   const logger = { warn: jest.fn(), error: jest.fn() };
-  const app = createApp({ store: createStore(redis), services, adminPassword: PASSWORD, logger, ...options });
-  return { app, redis, services, logger, agent: request.agent(app) };
+  const app = createApp({
+    store: createStore(redis),
+    accounts: createAccounts(pool),
+    services,
+    adminPassword: PASSWORD,
+    logger,
+    ...options,
+  });
+  return { app, redis, pool, services, logger, agent: request.agent(app) };
 }
 
 /** Starts a session and returns its CSRF token. */
@@ -34,7 +43,15 @@ describe('platform', () => {
     expect(res.headers['x-powered-by']).toBeUndefined();
     await request(app).get('/ready').expect(200);
     redis.down = true;
-    await request(app).get('/ready').expect(503);
+    expect((await request(app).get('/ready')).body).toEqual({ status: 'REDIS_DOWN' });
+  });
+
+  test('not ready while the accounts database is down', async () => {
+    const { app, pool } = setup();
+    pool.down = true;
+    const res = await request(app).get('/ready');
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ status: 'DATABASE_DOWN' });
   });
 
   test('serves the storefront page', async () => {

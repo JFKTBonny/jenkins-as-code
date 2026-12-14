@@ -6,6 +6,7 @@ const helmet = require('helmet');
 const { sessionMiddleware } = require('./session');
 const { shopRoutes } = require('./shop');
 const { adminRoutes } = require('./admin');
+const { authRoutes } = require('./auth');
 const { UpstreamError } = require('./services');
 
 /** Express middleware that answers 429 once `max` hits per window are used up. */
@@ -27,9 +28,17 @@ function rateLimit(store, { name, max, windowSeconds, keyOf }) {
 /**
  * The storefront: the web UI (public/) and the /api the UI calls. Only the
  * gateway is published; it talks to catalog, inventory and orders inside
- * the network, and keeps sessions, carts and caches in Redis.
+ * the network, keeps sessions, carts and caches in Redis, and shopper
+ * accounts in Postgres.
  */
-function createApp({ store, services, adminPassword = '', secureCookies = false, logger = console }) {
+function createApp({
+  store,
+  services,
+  accounts,
+  adminPassword = '',
+  secureCookies = false,
+  logger = console,
+}) {
   // Session cookies are SameSite=Strict, and every POST/PUT/DELETE must carry
   // the session's X-CSRF-Token header (checked in session.js), which a
   // cross-site form can neither read nor send.
@@ -67,10 +76,15 @@ function createApp({ store, services, adminPassword = '', secureCookies = false,
   app.get('/ready', async (req, res) => {
     try {
       await store.ping();
-      res.json({ status: 'READY' });
     } catch {
-      res.status(503).json({ status: 'REDIS_DOWN' });
+      return res.status(503).json({ status: 'REDIS_DOWN' });
     }
+    try {
+      await accounts.ping();
+    } catch {
+      return res.status(503).json({ status: 'DATABASE_DOWN' });
+    }
+    return res.json({ status: 'READY' });
   });
 
   app.use(express.static(path.join(__dirname, '..', 'public'), { index: 'index.html', maxAge: 0 }));
@@ -79,6 +93,7 @@ function createApp({ store, services, adminPassword = '', secureCookies = false,
     api: rateLimit(store, { name: 'api', max: 300, windowSeconds: 60, keyOf: (req) => req.ip }),
     checkout: rateLimit(store, { name: 'checkout', max: 10, windowSeconds: 60, keyOf: (req) => req.sid }),
     login: rateLimit(store, { name: 'login', max: 5, windowSeconds: 60, keyOf: (req) => req.ip }),
+    auth: rateLimit(store, { name: 'auth', max: 10, windowSeconds: 60, keyOf: (req) => req.ip }),
   };
 
   const api = express.Router();
@@ -86,6 +101,7 @@ function createApp({ store, services, adminPassword = '', secureCookies = false,
   api.use(express.json({ limit: '10kb' }));
   api.use(sessionMiddleware(store, { secureCookies }));
   api.use(shopRoutes({ store, services, limits }));
+  api.use('/auth', authRoutes({ store, accounts, secureCookies, limits }));
   api.use('/admin', adminRoutes({ store, services, adminPassword, secureCookies, limits }));
   app.use('/api', api);
 

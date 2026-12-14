@@ -49,6 +49,32 @@ class FakeRedis {
   }
 }
 
+/** The three queries accounts.js sends, on a Map keyed by email. */
+class FakePool {
+  constructor() {
+    this.accounts = new Map();
+    this.down = false;
+    this.error = null; // thrown by the next INSERT when set
+  }
+
+  async query(text, values = []) {
+    if (this.down) throw new Error('database down');
+    if (text.includes('CREATE TABLE') || text === 'SELECT 1') return { rows: [] };
+    if (text.startsWith('INSERT INTO accounts')) {
+      if (this.error) throw this.error;
+      const [id, email, name, hash] = values;
+      if (this.accounts.has(email)) throw Object.assign(new Error('duplicate key'), { code: '23505' });
+      this.accounts.set(email, { id, email, name, password_hash: hash });
+      return { rows: [] };
+    }
+    if (text.startsWith('SELECT id, email')) {
+      const row = this.accounts.get(values[0]);
+      return { rows: row ? [row] : [] };
+    }
+    throw new Error(`unexpected query: ${text}`);
+  }
+}
+
 const SHEA = 'a0000000-0000-4000-8000-000000000011';
 const DJEMBE = 'a0000000-0000-4000-8000-000000000016';
 
@@ -85,4 +111,4 @@ function fakeServices() {
   };
 }
 
-module.exports = { FakeRedis, fakeServices, ok, SHEA, DJEMBE, PRODUCTS };
+module.exports = { FakeRedis, FakePool, fakeServices, ok, SHEA, DJEMBE, PRODUCTS };

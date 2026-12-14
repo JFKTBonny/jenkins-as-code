@@ -21,7 +21,11 @@ function createStore(redis) {
 
     newSession: async () => {
       const sid = crypto.randomBytes(32).toString('hex');
-      const session = { csrf: crypto.randomBytes(24).toString('hex'), admin: false };
+      const session = {
+        csrf: crypto.randomBytes(24).toString('hex'),
+        shopper: crypto.randomBytes(16).toString('hex'), // a guest's orders follow this, see customerRef
+        admin: false,
+      };
       await writeJson(`sess:${sid}`, session, SESSION_TTL);
       return { sid, session };
     },

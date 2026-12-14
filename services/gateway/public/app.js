@@ -40,7 +40,7 @@ const REASONS = {
   payment_timeout: 'no payment answer in time',
 };
 
-const state = { csrf: '', isAdmin: false, category: '', timer: null };
+const state = { csrf: '', isAdmin: false, account: null, next: '', category: '', timer: null };
 
 // ---- DOM helpers -----------------------------------------------------------
 
@@ -122,11 +122,24 @@ async function api(path, { method = 'GET', body, headers = {} } = {}) {
   return data;
 }
 
-async function refreshSession() {
-  const s = await api('/session');
+/** Applies a session answer (GET /session, sign in, sign up, sign out). */
+function applySession(s) {
   state.csrf = s.csrfToken;
   state.isAdmin = s.isAdmin;
+  state.account = s.account;
   setCartCount(s.cartCount);
+  const link = document.getElementById('account-link');
+  if (s.account) {
+    link.textContent = `Hi, ${s.account.name.split(' ')[0]}`;
+    link.href = '#/account';
+  } else {
+    link.textContent = 'Sign in';
+    link.href = '#/signin';
+  }
+}
+
+async function refreshSession() {
+  applySession(await api('/session'));
 }
 
 function setCartCount(n) {
@@ -323,7 +336,8 @@ async function renderCheckout() {
     'form',
     { class: 'panel form-grid', onsubmit: submitCheckout },
     h('h2', {}, 'Delivery'),
-    field('Full name', h('input', { id: 'name', name: 'name', required: true, maxlength: 80, autocomplete: 'name' })),
+    state.account ? null : signInHint('Have an account? Sign in to find this order on any device.'),
+    field('Full name', h('input', { id: 'name', name: 'name', required: true, maxlength: 80, autocomplete: 'name', value: state.account?.name })),
     field('City', h('input', { id: 'city', name: 'city', required: true, maxlength: 80, autocomplete: 'address-level2' })),
     field(
       'Country',
@@ -421,6 +435,119 @@ async function renderOrders() {
           ),
         )
       : h('p', { class: 'empty' }, 'No orders yet. ', h('a', { href: '#/' }, 'Start shopping')),
+    state.account ? null : signInHint('These are the orders placed from this browser. Sign in to see your orders on every device.'),
+  );
+}
+
+// ---- accounts --------------------------------------------------------------
+
+/** A "sign in" note that brings the shopper back to the current page afterwards. */
+function signInHint(text) {
+  return h(
+    'p',
+    { class: 'note' },
+    `${text} `,
+    h('a', { href: '#/signin', onclick: () => { state.next = location.hash; } }, 'Sign in'),
+    ' or ',
+    h('a', { href: '#/signup', onclick: () => { state.next = location.hash; } }, 'create an account'),
+    '.',
+  );
+}
+
+function afterAuth(s, message) {
+  applySession(s);
+  toast(message);
+  location.hash = state.next || '#/';
+  state.next = '';
+}
+
+async function submitAuth(event, path, fields, message) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = new FormData(form);
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const s = await api(path, { method: 'POST', body: Object.fromEntries(fields.map((f) => [f, data.get(f)])) });
+    afterAuth(s, message(s.account));
+  } catch (err) {
+    toast(err.status === 429 ? 'Too many attempts, wait a minute.' : err.message, true);
+    button.disabled = false;
+  }
+}
+
+function authPage(title, intro, form, footer) {
+  show(h('div', { class: 'auth' }, h('h1', {}, title), h('p', { class: 'muted' }, intro), form, h('p', { class: 'auth-switch' }, ...footer)));
+}
+
+function renderSignIn() {
+  if (state.account) {
+    location.hash = '#/account';
+    return;
+  }
+  authPage(
+    'Sign in',
+    'Welcome back to the market.',
+    h(
+      'form',
+      { class: 'panel form-grid', onsubmit: (e) => submitAuth(e, '/auth/signin', ['email', 'password'], (a) => `Welcome back, ${a.name}.`) },
+      field('Email', h('input', { id: 'email', name: 'email', type: 'email', required: true, maxlength: 254, autocomplete: 'email' })),
+      field('Password', h('input', { id: 'password', name: 'password', type: 'password', required: true, maxlength: 128, autocomplete: 'current-password' })),
+      h('button', { class: 'btn', type: 'submit' }, 'Sign in'),
+    ),
+    ['New here? ', h('a', { href: '#/signup' }, 'Create an account')],
+  );
+}
+
+function renderSignUp() {
+  if (state.account) {
+    location.hash = '#/account';
+    return;
+  }
+  authPage(
+    'Create an account',
+    'Your orders, on every device. Your basket comes with you.',
+    h(
+      'form',
+      { class: 'panel form-grid', onsubmit: (e) => submitAuth(e, '/auth/signup', ['name', 'email', 'password'], (a) => `Welcome to Afro Market, ${a.name}.`) },
+      field('Full name', h('input', { id: 'name', name: 'name', required: true, maxlength: 60, autocomplete: 'name' })),
+      field('Email', h('input', { id: 'email', name: 'email', type: 'email', required: true, maxlength: 254, autocomplete: 'email' })),
+      field(
+        'Password',
+        h('input', { id: 'password', name: 'password', type: 'password', required: true, minlength: 8, maxlength: 128, autocomplete: 'new-password', 'aria-describedby': 'password-help' }),
+      ),
+      h('p', { class: 'muted small', id: 'password-help' }, 'At least 8 characters. A short sentence is easy to remember and hard to guess.'),
+      h('button', { class: 'btn', type: 'submit' }, 'Create account'),
+    ),
+    ['Already have an account? ', h('a', { href: '#/signin' }, 'Sign in')],
+  );
+}
+
+async function signOut() {
+  const s = await api('/auth/signout', { method: 'POST' });
+  applySession(s);
+  toast('Signed out. See you soon.');
+  location.hash = '#/';
+}
+
+function renderAccount() {
+  if (!state.account) {
+    location.hash = '#/signin';
+    return;
+  }
+  show(
+    h(
+      'div',
+      { class: 'auth' },
+      h('h1', {}, 'My account'),
+      h(
+        'div',
+        { class: 'panel' },
+        h('dl', { class: 'facts' }, h('dt', {}, 'Name'), h('dd', {}, state.account.name), h('dt', {}, 'Email'), h('dd', {}, state.account.email)),
+        h('p', {}, h('a', { href: '#/orders' }, 'See my orders')),
+        h('button', { class: 'btn secondary', type: 'button', onclick: () => signOut().catch(fail) }, 'Sign out'),
+      ),
+    ),
   );
 }
 
@@ -717,6 +844,9 @@ const ROUTES = [
   [/^#\/orders$/, 'orders', () => renderOrders()],
   [/^#\/orders\/([0-9a-f-]{36})$/, 'orders', (m) => renderOrder(m[1])],
   [/^#\/admin$/, 'admin', () => renderAdmin()],
+  [/^#\/signin$/, 'account', async () => renderSignIn()],
+  [/^#\/signup$/, 'account', async () => renderSignUp()],
+  [/^#\/account$/, 'account', async () => renderAccount()],
 ];
 
 function route() {

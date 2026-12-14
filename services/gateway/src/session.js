@@ -22,9 +22,28 @@ function sameSecret(a, b) {
   return crypto.timingSafeEqual(ha, hb);
 }
 
-/** The reference the orders service stores: a hash of the session id, never the id itself. */
-function customerRef(sid) {
-  return crypto.createHash('sha256').update(`customer:${sid}`).digest('hex');
+/**
+ * The reference the orders service stores for the shopper: a hash, never the
+ * session or account id itself. Signed in, it follows the account (the same
+ * orders on every device); as a guest, the session's shopper id, which
+ * survives session rotation.
+ */
+function customerRef(req) {
+  const { accountId, shopper } = req.session;
+  const seed = accountId ? `account:${accountId}` : `customer:${shopper || req.sid}`;
+  return crypto.createHash('sha256').update(seed).digest('hex');
+}
+
+/** What the UI needs to know about the session. */
+async function sessionView(req, store) {
+  const cart = await store.getCart(req.sid);
+  const { csrf, admin, accountId, name, email } = req.session;
+  return {
+    csrfToken: csrf,
+    isAdmin: admin === true,
+    account: accountId ? { name, email } : null,
+    cartCount: Object.values(cart).reduce((n, q) => n + q, 0),
+  };
 }
 
 function setCookie(res, sid, secure) {
@@ -60,12 +79,27 @@ function sessionMiddleware(store, { secureCookies }) {
   };
 }
 
-/** Starts a fresh session id (after login), keeping the cart. Prevents session fixation. */
-async function rotateSession(req, res, store, secureCookies, changes) {
-  const cart = await store.getCart(req.sid);
+/**
+ * Moves the shopper to a new session id: after signing in, signing up or a
+ * back-office login, so an id planted before login is worthless (session
+ * fixation). Who the shopper is and their basket carry over, then `changes`
+ * apply. With `fresh` (signing out), nothing carries over: a shared computer
+ * shows the next person neither the account, the basket nor the orders.
+ */
+async function rotateSession(req, res, store, secureCookies, changes, { fresh = false } = {}) {
+  const cart = fresh ? {} : await store.getCart(req.sid);
   await store.deleteSession(req.sid);
   const created = await store.newSession();
-  const session = { ...created.session, ...changes };
+  const kept = fresh
+    ? {}
+    : {
+        shopper: req.session.shopper || created.session.shopper,
+        admin: req.session.admin === true,
+        accountId: req.session.accountId,
+        name: req.session.name,
+        email: req.session.email,
+      };
+  const session = { ...created.session, ...kept, ...changes };
   await store.saveSession(created.sid, session);
   if (Object.keys(cart).length > 0) await store.saveCart(created.sid, cart);
   setCookie(res, created.sid, secureCookies);
@@ -73,4 +107,4 @@ async function rotateSession(req, res, store, secureCookies, changes) {
   req.session = session;
 }
 
-module.exports = { sessionMiddleware, rotateSession, sameSecret, customerRef, readCookie };
+module.exports = { sessionMiddleware, rotateSession, sessionView, sameSecret, customerRef, readCookie };
