@@ -311,7 +311,7 @@ semgrep, gitleaks, trivy) and pushed as its own commit.
 | 2 | Gitleaks: 35 leaks | `generic-api-key` false positives: plugin version strings in `plugins/plugins.txt` | scan each service's own folder history (`3885f8e`) |
 | 3 | *Quality Gate*: "Unable to guess SonarQube task id" | scanner wrote `report-task.txt` to `/tmp` inside its container | explicit `sonar.working.directory` (`0bfb9a1`) |
 | 4 | java: `No plugin found for prefix 'sonar'` | the short prefix does not resolve | full coordinates `org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar` (`8b94b61`) |
-| 5 | nodejs: semgrep *express-check-csurf-middleware-usage* | stateless JSON API: no cookies or sessions, JSON-only bodies, so CSRF does not apply | `nosemgrep` with the reason written next to it (`8b94b61`) |
+| 5 | nodejs: semgrep *express-check-csurf-middleware-usage* | stateless JSON API: no cookies or sessions, JSON-only bodies, so CSRF does not apply | `nosemgrep` with the reason written next to it (`8b94b61`). **Since Afro Market** the gateway has session cookies: the suppression now rests on `SameSite=Strict` plus an `X-CSRF-Token` header checked on every change (`services/gateway/src/session.js`), and the comment says so |
 | 6 | python: pip-audit crash | container user has an unwritable `HOME` | `--cache-dir "$PIP_CACHE_DIR/pip-audit"` (`ac4dc0b`) |
 | 7 | java: Dependency-Check "Invalid API Key, length 0" | an empty key is rejected, and it is also read from the environment | key optional, empty variable unset; NVD data cached on the host (`ca0dae3`, `764c95c`) |
 | 8 | python: image scan, 7 HIGH | base image behind Debian security updates (openssl, zstd, glibc); pip's vendored setuptools listed in its SBOM | `apt-get upgrade` at build time; uninstall pip from the runtime image (`f9beb77`) |
@@ -321,6 +321,8 @@ semgrep, gitleaks, trivy) and pushed as its own commit.
 | 12 | dotnet #12: Trivy image, glibc CVE-2026-136270 (HIGH) | `aspnet:10.0` lags behind Ubuntu security updates | `apt-get upgrade` in the runtime stage, as for python (`bbf516a`) |
 | 13 | dotnet #13: Trivy FS "failed to download vulnerability DB" | every fresh agent downloaded the ~150 MB DB; under parallel builds it stalled | `TRIVY_CACHE_DIR` on the host (`<agent root>/cache/trivy`), shared by builds; tested with 3 concurrent scans |
 | 14 | java #14: Trivy image, same glibc CVE-2026-136270 (HIGH) | `eclipse-temurin:21-jre-noble` lags behind Ubuntu security updates | `apt-get upgrade` in the runtime stage. #13 had timed out first, downloading the ~1 GB Java DB per build: fixed by the shared cache |
+| 15 | catalog (afro-market #1): Trivy FS, 3 HIGH | kafka-clients pulls `lz4-java` 1.11.2 and `snappy-java` 1.1.10.7 | patched versions pinned in `dependencyManagement` (`1391ea6`) |
+| 16 | inventory, orders (afro-market #2): Trivy image "cache may be in use by another process: timeout" | five parallel builds share `TRIVY_CACHE_DIR`; Trivy locks the on-disk scan cache for a whole scan | `TRIVY_CACHE_BACKEND=memory`: the scan cache per run, the vulnerability DB still shared (`8433ac5`) |
 
 No check was switched off. Every gate still enforces its threshold.
 
@@ -342,6 +344,10 @@ On `feature/services-samples`, build #15 of every service ran on commit
 All stages that run outside `main` passed: Gitleaks, build, tests,
 Semgrep, language SAST, SonarQube and its quality gate, both SCA scans,
 Checkov, image build, Trivy image scan and SBOM.
+
+Later: on `feature/afro-market` (the services renamed and turned into the Afro Market
+shop), build #3 of `services/{gateway,catalog,inventory,orders,payments}` was green on
+2026-12-14 after fixes 15 and 16 (PR #11).
 
 Next: the PR `feature/services-samples` → `develop`, with these results.
 

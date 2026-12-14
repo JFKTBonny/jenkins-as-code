@@ -1,6 +1,6 @@
 FROM golang:1.26-bookworm
 
-# Build image for services/golang (used through docker.image().inside).
+# Build image for services/inventory (used through docker.image().inside).
 # Adds the Go tools the pipeline used to `go install @latest` on every run,
 # pinned here instead:
 #   gotestsum   (JUnit XML from go test)

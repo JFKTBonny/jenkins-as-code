@@ -57,6 +57,14 @@ xdg-open http://localhost:8084       # the storefront; the back-office is at #/a
 docker compose down                  # add -v to also delete the data
 ```
 
+Postgres creates the service databases only on the first start of an empty volume. On a
+volume from before shopper accounts existed, add the `gateway` database once (existing
+databases are left alone):
+
+```bash
+docker compose exec postgres sh /docker-entrypoint-initdb.d/01-service-databases.sh
+```
+
 Only two things are published, both on `127.0.0.1`:
 
 | What | URL |
@@ -83,8 +91,8 @@ network with the gateway, and can reach nothing else.
 1. In the Cloudflare dashboard: **Zero Trust → Networks → Tunnels → Create a tunnel →
    Cloudflared**. Give it a name of its own (not the Jenkins tunnel) and copy the token
    from the `docker run` command it shows.
-2. In the tunnel's **Public hostname** tab, route a hostname, for example
-   `shop.bonnyzone.site`, to the service `HTTP` → `gateway:8080`.
+2. In the tunnel's **Public hostname** tab, route a hostname (here
+   `afro-shop.bonnyzone.site`) to the service `HTTP` → `gateway:8080`.
 3. In `services/.env`, set `SHOP_TUNNEL_TOKEN=<token>` and `COOKIE_SECURE=true` (the
    session cookie is then only sent over HTTPS).
 4. Start the shop with the tunnel:
@@ -93,6 +101,12 @@ network with the gateway, and can reach nothing else.
    docker compose --profile tunnel up -d    # or add COMPOSE_PROFILES=tunnel to .env
    docker compose logs cloudflared          # "Registered tunnel connection" x4
    ```
+5. In the Cloudflare dashboard, turn on **SSL/TLS → Edge Certificates → Always Use HTTPS**.
+   Without it, `http://` serves the page but the browser drops the HTTPS-only session
+   cookie, so the basket never works. (It applies to the whole zone, Jenkins included.)
+6. Check it from outside: `SHOP_URL=https://<hostname> ../scripts/ecommerce-e2e.sh`.
+   It places real (test) orders and creates an `e2e-…@example.com` account; start from
+   clean data with `docker compose down -v` if that matters.
 
 Before sharing the address, set a strong `ADMIN_PASSWORD`: the back-office is reachable
 too. The gateway trusts `X-Forwarded-For` only from private addresses (the tunnel), so
@@ -157,18 +171,22 @@ Checked on 2026-12-14, each service in its pipeline's build image, then the whol
 
 | Service | Tests | Coverage | Security checks |
 |---|---|---|---|
-| gateway | 32 Jest tests | 99% lines | `npm audit --omit=dev`: no findings |
-| catalog | 14 tests (MockMvc + H2) | 96% | Not run locally: OWASP Dependency-Check needs the NVD key |
+| gateway | 65 Jest tests | 99% lines | `npm audit --omit=dev`: no findings |
+| catalog | 14 tests (MockMvc + H2) | 96% | OWASP Dependency-Check and Trivy FS green in Jenkins (they need the NVD key and the offline Maven settings) |
 | inventory | 27 tests with `-race` | 92% (pgx adapter and `main.go` are e2e only) | gosec and govulncheck: no findings |
 | orders | 30 xUnit tests (WebApplicationFactory + SQLite) | 84% | 0 build warnings (Roslyn analyzers) |
 | payments | 33 pytest tests | 99% | Bandit and pip-audit: no findings |
 
+- Jenkins, build #3 of the five `services/<app>` jobs on `feature/afro-market`: all green, every
+  stage that runs outside `main` (Gitleaks to SBOM).
 - A SonarQube analysis of each service (same scanners as the pipelines, temporary project keys)
   reported 0 issues, 0 hotspots and 0% duplication.
-- `docker compose up` brings all 10 containers to healthy, and `scripts/ecommerce-e2e.sh` passes
+- `docker compose up` brings all 10 long-running containers to healthy (11 with the tunnel),
+  and `scripts/ecommerce-e2e.sh` passes
   its 17 checks: approved and declined payments, stock committed and released through Kafka,
   sold counts updated, idempotent retry, over-stock refused, back-office figures, sign-up,
-  one account per email, and an order found again on a second browser after signing in.
+  one account per email, and an order found again on a second browser after signing in. The
+  same 17 checks pass against the public address through the Cloudflare tunnel.
 
 ## Known gaps
 

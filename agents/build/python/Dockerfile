@@ -1,6 +1,6 @@
 FROM python:3.13-slim
 
-# Build image for services/python (used through docker.image().inside).
+# Build image for services/payments (used through docker.image().inside).
 # Adds the tools the pipeline used to pip install on every run, pinned:
 #   pytest, pytest-cov  in the system site-packages: the pipeline creates the
 #                       project venv with --system-site-packages, so they run

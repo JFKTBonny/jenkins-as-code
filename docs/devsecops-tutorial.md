@@ -103,7 +103,7 @@ The pipeline in this repository follows this shape exactly.
 
 ## 2.1 Where it runs
 
-The repo holds five services (`services/gateway` in Node.js, `catalog` in Java, `inventory` in Go, `orders` in .NET, `payments` in Python), which are turning into an e-commerce shop ([ecommerce-architecture.md](ecommerce-architecture.md)). They still expose the same Tasks API, and each has its own Jenkinsfile with the **same 17 stages**. Only the language-specific tools differ.
+The repo holds five services (`services/gateway` in Node.js, `catalog` in Java, `inventory` in Go, `orders` in .NET, `payments` in Python), which together run the Afro Market e-commerce demo ([ecommerce-architecture.md](ecommerce-architecture.md)). Each has its own Jenkinsfile with the **same 17 stages**. Only the language-specific tools differ.
 
 ```mermaid
 flowchart TB

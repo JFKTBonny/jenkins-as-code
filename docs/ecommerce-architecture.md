@@ -1,6 +1,6 @@
 # E-commerce microservices: architecture
 
-The five sample APIs in `services/` become one small shop: **Afro Market**, a demo shop for
+The five services in `services/` (once sample APIs) form one small shop: **Afro Market**, a demo shop for
 African products (spices, pantry, coffee and tea, beauty, textiles, crafts) with a storefront
 for shoppers and a back-office for the market team. Each service keeps its stack and its
 17-stage DevSecOps pipeline; its folder, Jenkins job, SonarQube project and Kubernetes
@@ -17,7 +17,7 @@ Last update: 2026-12-14 (all five services built; see section 6).
 | **REST (synchronous)** | A caller needs an answer *now* to continue | Prices from catalog, stock reservation in inventory |
 | **RabbitMQ (commands, work queues)** | "Please do this job, exactly one worker takes it". Messages are acknowledged, retried and sent to a dead-letter queue when they keep failing | Orders asks payments to charge a payment; payments replies with the result |
 | **Kafka (events, a log of facts)** | "This happened". Kept for days, replayable, and every interested service reads it with its own consumer group | `orders.events`: OrderPlaced / OrderPaid / OrderCancelled, read by inventory and catalog |
-| **Redis (fast, short-lived data)** | Data that may expire or be rebuilt | Shopping carts, cached catalog responses, rate limiting at the gateway |
+| **Redis (fast, short-lived data)** | Data that may expire or be rebuilt | Sessions, shopping carts, cached catalog responses, rate limiting at the gateway |
 | **PostgreSQL (source of truth)** | Durable data with transactions | One database per service: no service reads another service's tables |
 
 Two rules follow from this:
@@ -40,13 +40,16 @@ Two rules follow from this:
 | `orders/` (`dotnet/`) | **orders** | .NET 10 | Orders, outbox (`orders` DB) | catalog, inventory (REST); RabbitMQ; produces Kafka `orders.events` |
 | `payments/` (`python/`) | **payments** | Python 3.13, Flask | Payments (`payments` DB) | Postgres; RabbitMQ (consumes requests, publishes results). Two processes from one image: the read-only API and the RabbitMQ worker (`payments-worker` in compose) |
 
-Only the **gateway** is published to the outside. The other four are reachable only on the
-internal network (compose) or through NetworkPolicies (Kubernetes).
+Only the **gateway** is published to the outside: on `127.0.0.1` and, optionally, on the
+internet through a Cloudflare Tunnel (`cloudflared`, outbound-only). The other four are
+reachable only on the internal network (compose) or through NetworkPolicies (Kubernetes).
 
 ```mermaid
 flowchart LR
-  U[Browser] -->|HTTPS| GW[gateway<br/>Node]
-  GW -->|carts, cache,<br/>rate limit| R[(Redis)]
+  U[Browser] -->|HTTPS| CF[Cloudflare Tunnel<br/>optional]
+  CF --> GW[gateway<br/>Node]
+  GW -->|sessions, carts,<br/>cache, rate limit| R[(Redis)]
+  GW --- DB0[(gateway DB<br/>accounts)]
   GW -->|GET products| CAT[catalog<br/>Java]
   GW -->|POST orders| ORD[orders<br/>.NET]
   GW -->|stock, restock| INV
@@ -103,7 +106,8 @@ What can go wrong, and what happens then:
 
 | Failure | Result |
 |---|---|
-| A product does not exist, or the price changed | orders answers `409`; nothing is reserved |
+| A product does not exist | orders answers `409 unknown product`; nothing is reserved. Prices are always read from catalog at checkout, never trusted from the browser |
+| The same `Idempotency-Key` comes back with another basket | orders answers `409`; a retry with the same request gets the first order |
 | Not enough stock | inventory answers `409`; orders answers `409`; nothing is saved |
 | Payment declined | order `CANCELLED`, `OrderCancelled` releases the stock |
 | payments is down | the request waits in RabbitMQ; checkout still answers `202` and the order stays `PENDING_PAYMENT` |
@@ -133,7 +137,7 @@ Money is always an integer number of **cents** with a currency (`EUR`), never a 
 | inventory | `GET /stock`, `GET /stock/{productId}` | `{productId, available, reserved}` |
 | inventory | `POST /stock/{productId}/restock` | `{quantity}`, admin only (internal token) |
 | inventory | `POST /reservations` | `{orderId, items:[{productId, quantity}]}` → `201`, or `409` if any item is short. All or nothing; idempotent on `orderId` |
-| orders | `POST /orders` | `{sessionId, items, paymentToken}` + `Idempotency-Key` header → `202` |
+| orders | `POST /orders` | `{customerRef, items:[{productId, quantity}], paymentToken, shipping:{name, city, country}}` + `Idempotency-Key` header → `202` |
 | orders | `GET /orders/{id}`, `GET /orders?customerRef=…`, `GET /orders?limit=n` | |
 | orders | `GET /orders/stats` | Back-office figures: orders by state, paid revenue, average basket, orders today, last 7 days |
 | payments | `GET /payments/{orderId}` | Read-only; charges happen only through RabbitMQ |
@@ -147,9 +151,9 @@ and brokers are reachable).
 |---|---|---|---|
 | `payments` (direct) | `payment.request` | `payments.requests` | orders → payments |
 | `payments` (direct) | `payment.result` | `orders.payment-results` | payments → orders |
-| `payments.dlx` (fanout) | n/a | `payments.dead-letter` | messages rejected 5 times |
+| `payments.dlx` (fanout) | n/a | `payments.dead-letter` | invalid messages at once; others after 5 failed deliveries |
 
-Queues are durable, messages are persistent, consumers acknowledge manually and only after
+Queues are durable quorum queues (`x-delivery-limit: 5`), messages are persistent, consumers acknowledge manually and only after
 their database transaction commits. Each consumer declares the topology it needs at start-up.
 
 ```json
@@ -203,11 +207,13 @@ still applies: the five pipelines keep all their gates. On top of that:
 |---|---|
 | No secrets in the repo | Passwords come from `services/.env` (git-ignored, see `.env.example`) in compose, and from Secrets in Kubernetes. Compose refuses to start when one is missing |
 | Least privilege in the database | One Postgres role per service. It owns its own database and cannot connect to the others |
-| Network segmentation | Compose: databases and brokers sit on an `internal` network with no route out, and only the gateway and the RabbitMQ UI are published, on `127.0.0.1`. Kubernetes: NetworkPolicies allow only the arrows in the diagram above |
+| Network segmentation | Compose: databases and brokers sit on an `internal` network with no route out, and only the gateway and the RabbitMQ UI are published, on `127.0.0.1`. The optional `cloudflared` shares a network (`shop-edge`) with the gateway only. Kubernetes: NetworkPolicies allow only the arrows in the diagram above |
+| Shopper accounts | scrypt password hashes with a random salt; the same answer and timing for an unknown email and a wrong password; the session id rotates at sign-in, sign-up and back-office login; signing out clears the session |
+| Sessions | Cookie `HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS; a CSRF token header on every change; strict Content-Security-Policy |
 | Input validation | Every REST body and every message is validated; invalid messages go to the dead-letter queue instead of being retried forever |
 | Idempotency | `Idempotency-Key` on checkout, unique `orderId` per reservation and payment, `eventId` deduplication for Kafka |
 | No card data | Payment tokens only (see above) |
-| Abuse limits | Rate limiting in the gateway (Redis), 10 KB body cap in every service |
+| Abuse limits | Rate limiting in the gateway (Redis), per visitor even behind the tunnel (`X-Forwarded-For` trusted only from private addresses); 10 KB body cap in every service |
 
 Known gaps, to be closed later: service-to-service calls are not authenticated yet (planned with
 mTLS in phase 8), RabbitMQ uses one application user instead of one per service, and Kafka
@@ -229,8 +235,10 @@ compose first, then with all five pipelines green before the pull request.
 | 4 | payments (Python): RabbitMQ worker, fake provider, charges once per order | done |
 | 5 | orders (.NET): checkout, outbox, RabbitMQ + Kafka, payment timeout, stats | done |
 | 6 | gateway (Node): sessions, basket, cache, rate limits, storefront and back-office UI; `scripts/ecommerce-e2e.sh` | done |
+| + | Shopper sign-up / sign-in (gateway DB); optional Cloudflare Tunnel (`afro-shop.bonnyzone.site`) | done |
 
 Testing approach: the pipelines run **unit tests** with fakes in place of Postgres and the
 brokers (H2 for Java, SQLite for Python and .NET, a scripted fake DB for Go, in-memory Redis
 for Node), so they still need nothing but the build image. The full flow is checked by
-`scripts/ecommerce-e2e.sh` against `docker compose` (14 checks).
+`scripts/ecommerce-e2e.sh` against `docker compose` (17 checks), locally or through the
+public address. All five pipelines were green on build #3 of `feature/afro-market` (PR #11).
