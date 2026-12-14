@@ -96,6 +96,21 @@ outbound connection started by the `cloudflared` container:
 - The tunnel token in `.env` grants control of the tunnel. Treat it as
   a password.
 
+The **Afro Market shop** is a second public site on the same host
+(`https://afro-shop.bonnyzone.site/`, see `services/README.md`):
+
+- It uses its own tunnel and token (`SHOP_TUNNEL_TOKEN` in `services/.env`,
+  git-ignored). Revoking one tunnel does not affect the other.
+- Its containers sit on their own networks. None is on `jenkins-network`,
+  and none mounts the Docker socket. The shop's `cloudflared` can reach only
+  the shop gateway.
+- It is meant to be public, so there is no Cloudflare Access in front of it.
+  Instead: a strong `ADMIN_PASSWORD` for the back-office, rate limits per
+  visitor, scrypt-hashed shopper passwords, a CSRF token on every change,
+  and a strict Content-Security-Policy. Payments are fake: no card data.
+- **Always Use HTTPS** must be on in Cloudflare. The session cookie is
+  HTTPS-only (`COOKIE_SECURE=true`), and the gateway sends HSTS.
+
 ### GitHub Webhook Signatures
 
 Jenkins verifies every webhook delivery with the shared secret

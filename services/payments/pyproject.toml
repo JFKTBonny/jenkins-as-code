@@ -1,0 +1,16 @@
+[project]
+name = "payments"
+version = "1.0.0"
+description = "Afro Market payments: fake payment provider behind RabbitMQ"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+omit = [".venv/*", ".tools/*", "tests/*", "wsgi.py"]
+
+[tool.bandit]
+exclude_dirs = [".venv", ".tools", "tests"]

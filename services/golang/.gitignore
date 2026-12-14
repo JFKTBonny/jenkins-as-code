@@ -1,9 +1,0 @@
-# Pipeline workspace artefacts
-.tools/
-reports/
-.scannerwork/
-.go/
-.cache/
-coverage.out
-server
-go-app

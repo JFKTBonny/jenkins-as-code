@@ -1,6 +1,6 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0
 
-# Build image for services/dotnet (used through docker.image().inside).
+# Build image for services/orders (used through docker.image().inside).
 # Adds the SonarQube scanner for .NET, which the pipeline used to
 # `dotnet tool install` on every run, pinned here instead. It sits in
 # /opt/dotnet-tools (on the PATH): the pipeline points DOTNET_CLI_HOME at the

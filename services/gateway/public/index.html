@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Afro Market · flavours, fabrics and crafts from across Africa</title>
+  <meta name="description" content="Afro Market demo shop: spices, coffee, shea butter, kente and crafts from across Africa.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="kente" aria-hidden="true"></div>
+    <div class="bar">
+      <a class="brand" href="#/">
+        <span class="brand-mark" aria-hidden="true">◆</span>
+        <span class="brand-name">Afro Market</span>
+      </a>
+      <nav aria-label="Main">
+        <a href="#/" data-nav="shop">Shop</a>
+        <a href="#/orders" data-nav="orders">My orders</a>
+        <a href="#/admin" data-nav="admin">Back-office</a>
+        <a href="#/signin" data-nav="account" id="account-link">Sign in</a>
+        <a href="#/cart" data-nav="cart" class="basket-link">
+          Basket <span class="count" id="cart-count" aria-label="items in basket">0</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <p class="loading">Loading the market…</p>
+  </main>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+  <footer class="site-footer">
+    <p>
+      Afro Market is a <strong>demo shop</strong> for a DevSecOps lab: no real payments, no real deliveries.
+      Payments use test tokens; no card number ever enters the system.
+    </p>
+  </footer>
+</body>
+</html>

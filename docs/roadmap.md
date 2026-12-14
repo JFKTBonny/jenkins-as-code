@@ -13,7 +13,7 @@ Rules that apply to every phase:
 - **One phase, or one part of a phase, = one feature branch** cut from `develop`. It merges only when its pipeline is green. `develop` needs no approval; `main` needs a second account to approve.
 - **Small steps.** If a part cannot be finished and proven in one branch, split it.
 
-Last update: 2026-12-09.
+Last update: 2026-12-10.
 
 ---
 
@@ -48,6 +48,7 @@ flowchart LR
 | 9 | GitOps deployments with ArgoCD | ⬜ |
 | 10 | Admission policy & real DAST | ⬜ |
 | 11 | Observability | ⬜ |
+| E | E-commerce domain (runs alongside 6–11) | 🟡 step 1 of 6 |
 
 ---
 
@@ -185,13 +186,30 @@ This changes the deployment model, not just the tooling:
 
 **Done when:** one dashboard shows Jenkins, cluster and app health, and each alert has been triggered once on purpose.
 
+### Track E: E-commerce domain
+
+The five services become **Afro Market**, a shop for African products with a storefront and a
+back-office, using Postgres, Redis, RabbitMQ and Kafka. The design and contracts are in
+[ecommerce-architecture.md](ecommerce-architecture.md). It runs alongside phases 6–11: each later
+phase then has real services that talk to each other to work with (more NetworkPolicies, more
+images to sign, more to observe).
+
+- [x] Step 1: architecture, shared infrastructure in `services/compose.yaml`, folders renamed
+      after their role (`gateway`, `catalog`, `inventory`, `orders`, `payments`)
+- [x] Steps 2–6, delivered together on `feature/afro-market` (2026-12-14): catalog, inventory,
+      payments, orders, gateway with the storefront and back-office UI, `scripts/ecommerce-e2e.sh`
+- [ ] The whole shop on Kubernetes (with the k3d phase)
+
+**Done when:** `scripts/ecommerce-e2e.sh` buys a product through the gateway in compose, a declined
+payment releases its stock, and all five pipelines are green.
+
 ---
 
 ## 6. Constraints and risks
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| Single host: Jenkins, SonarQube, agents, and later k3d + ArgoCD | RAM and disk pressure | agent `instanceCap` 2; disk housekeeping (phase 6); watch with `status.sh` |
+| Single host: Jenkins, SonarQube, agents, the shop infrastructure (~0.5 GB idle), and later k3d + ArgoCD | RAM and disk pressure | agent `instanceCap` 2; disk housekeeping (phase 6); watch with `status.sh` |
 | `docker.sock` is root-equivalent | a malicious pipeline owns the host | only this repo's branches and PRs build (no forks); removed in phase 8 |
 | Upstream image and tool updates break gates | red builds unrelated to the change | pinned versions, weekly refresh builds, fix at the root cause |
 | Solo maintainer | `main` promotion blocked on a second approver | keep `develop` as the reference branch until a collaborator exists |
