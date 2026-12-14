@@ -29,6 +29,11 @@ pipeline {
     // root's bind mount (like dependency-check's): downloaded once, refreshed
     // when stale. Fresh per-build downloads stalled and failed dotnet #13.
     TRIVY_CACHE_DIR = "${WORKSPACE}/../../cache/trivy"
+    // The vulnerability DB stays shared in TRIVY_CACHE_DIR; the scan cache (layers,
+    // files) is per run in memory. Trivy locks the on-disk scan cache for a whole
+    // scan, so parallel builds on one agent failed with "cache may be in use by
+    // another process: timeout".
+    TRIVY_CACHE_BACKEND = 'memory'
 
     // golang:1.26-bookworm + pinned gotestsum, gosec, govulncheck (agents/build/golang)
     BUILD_IMAGE = 'santonix/ci-golang:local'
