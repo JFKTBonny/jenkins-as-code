@@ -4,16 +4,17 @@
 #
 #   cd services
 #   cp .env.example .env             # then set real passwords (see the file)
-#   docker compose up -d --build     # build and start
+#   docker compose up -d --build     # build and start (first build: several minutes)
 #   docker compose ps                # STATUS shows (healthy) once /health answers
-#   curl -s localhost:8084/health    # gateway; 8081 orders, 8082 inventory, 8083 catalog, 8085 payments
-#   docker compose down              # stop and remove
+#   open http://localhost:8084       # the Afro Market storefront and back-office
+#   ../scripts/ecommerce-e2e.sh      # buys products end to end through the gateway
+#   docker compose down              # stop and remove (add -v to also drop the data)
 #
 # Each container runs with the same hardening as its k8s/deployment.yaml:
 # non-root user (from the Dockerfile), read-only root filesystem with a
 # writable /tmp, every Linux capability dropped, no privilege escalation,
-# and the same CPU/memory limits. Ports are published on 127.0.0.1 only;
-# 8090 (Jenkins) and 9000 (SonarQube) are left alone.
+# and the same CPU/memory limits. Only the gateway is published, on
+# 127.0.0.1:8084; 8090 (Jenkins) and 9000 (SonarQube) are left alone.
 #
 # Infrastructure sits on the "data" network, which is internal: it has no
 # route to the outside, and nothing on it is published except the RabbitMQ
@@ -32,57 +33,126 @@ x-hardening: &hardening
     - ALL
   security_opt:
     - no-new-privileges:true
-  environment:
-    PORT: "8080"
   restart: unless-stopped
-  networks:
-    - services
 
 services:
-  orders:
-    <<: *hardening
-    build: ./orders
-    image: shop/orders:local
-    ports:
-      - "127.0.0.1:8081:8080"
-    cpus: 0.5
-    mem_limit: 256m
-
-  inventory:
-    <<: *hardening
-    build: ./inventory
-    image: shop/inventory:local
-    ports:
-      - "127.0.0.1:8082:8080"
-    cpus: 0.25
-    mem_limit: 128m
-
-  catalog:
-    <<: *hardening
-    build: ./catalog
-    image: shop/catalog:local
-    ports:
-      - "127.0.0.1:8083:8080"
-    cpus: 1
-    mem_limit: 512m
+  # --- The shop --------------------------------------------------------------
+  # Only the gateway is published. The other services answer on the internal
+  # "services" network, and reach Postgres and the brokers on "data".
 
   gateway:
     <<: *hardening
     build: ./gateway
     image: shop/gateway:local
+    environment:
+      PORT: "8080"
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set it in services/.env}@redis:6379
+      CATALOG_URL: http://catalog:8080/
+      INVENTORY_URL: http://inventory:8080/
+      ORDERS_URL: http://orders:8080/
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set it in services/.env}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set it in services/.env}
+      COOKIE_SECURE: "false"      # plain HTTP on localhost; "true" behind TLS
     ports:
       - "127.0.0.1:8084:8080"
+    networks: [services, data]
+    depends_on:
+      redis: { condition: service_healthy }
+      catalog: { condition: service_healthy }
+      inventory: { condition: service_healthy }
+      orders: { condition: service_healthy }
     cpus: 0.5
     mem_limit: 256m
 
+  catalog:
+    <<: *hardening
+    build: ./catalog
+    image: shop/catalog:local
+    environment:
+      PORT: "8080"
+      CATALOG_DB_URL: jdbc:postgresql://postgres:5432/catalog
+      CATALOG_DB_USER: catalog
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?set it in services/.env}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set it in services/.env}
+    networks: [services, data]
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+    cpus: 1
+    mem_limit: 512m
+
+  inventory:
+    <<: *hardening
+    build: ./inventory
+    image: shop/inventory:local
+    environment:
+      PORT: "8080"
+      INVENTORY_DB_URL: postgres://inventory:${INVENTORY_DB_PASSWORD:?set it in services/.env}@postgres:5432/inventory?sslmode=disable
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set it in services/.env}
+    networks: [services, data]
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+    cpus: 0.25
+    mem_limit: 128m
+
+  orders:
+    <<: *hardening
+    build: ./orders
+    image: shop/orders:local
+    environment:
+      PORT: "8080"
+      ConnectionStrings__Orders: Host=postgres;Database=orders;Username=orders;Password=${ORDERS_DB_PASSWORD:?set it in services/.env}
+      RabbitMQ__Url: amqp://${RABBITMQ_USER:?set it in services/.env}:${RABBITMQ_PASSWORD:?set it in services/.env}@rabbitmq:5672/shop
+      Kafka__BootstrapServers: kafka:9092
+      Services__Catalog: http://catalog:8080/
+      Services__Inventory: http://inventory:8080/
+    networks: [services, data]
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+    cpus: 0.5
+    mem_limit: 256m
+
+  # Read-only HTTP API (GET /payments/{orderId})
   payments:
     <<: *hardening
     build: ./payments
     image: shop/payments:local
-    ports:
-      - "127.0.0.1:8085:8080"
+    environment:
+      PORT: "8080"
+      PAYMENTS_DB_URL: postgresql+psycopg://payments:${PAYMENTS_DB_PASSWORD:?set it in services/.env}@postgres:5432/payments
+    networks: [services, data]
+    depends_on:
+      postgres: { condition: service_healthy }
     cpus: 0.5
     mem_limit: 256m
+
+  # The fake payment provider: consumes payment.request from RabbitMQ.
+  # Same image as payments, another command.
+  payments-worker:
+    <<: *hardening
+    image: shop/payments:local
+    command: ["python", "-m", "app.worker"]
+    environment:
+      PAYMENTS_DB_URL: postgresql+psycopg://payments:${PAYMENTS_DB_PASSWORD:?set it in services/.env}@postgres:5432/payments
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?set it in services/.env}:${RABBITMQ_PASSWORD:?set it in services/.env}@rabbitmq:5672/shop
+    healthcheck:
+      # The worker touches this file every second while it consumes
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/payments-worker.alive') < 30 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    networks: [data]
+    depends_on:
+      payments: { condition: service_healthy }   # builds the image and creates the schema first
+      rabbitmq: { condition: service_healthy }
+    cpus: 0.25
+    mem_limit: 128m
 
   # --- Infrastructure -------------------------------------------------------
 
@@ -264,7 +334,7 @@ volumes:
 
 networks:
   services:
-    name: sample-services
+    name: shop-services
   # Databases and brokers: no route to the outside world.
   data:
     name: shop-data
