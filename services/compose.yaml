@@ -65,11 +65,11 @@ services:
       - "127.0.0.1:8084:8080"
     networks: [services, data, edge]
     depends_on:
-      postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
-      catalog: { condition: service_healthy }
-      inventory: { condition: service_healthy }
-      orders: { condition: service_healthy }
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      catalog: {condition: service_healthy}
+      inventory: {condition: service_healthy}
+      orders: {condition: service_healthy}
     cpus: 0.5
     mem_limit: 256m
 
@@ -86,8 +86,8 @@ services:
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set it in services/.env}
     networks: [services, data]
     depends_on:
-      postgres: { condition: service_healthy }
-      kafka-init: { condition: service_completed_successfully }
+      postgres: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
     cpus: 1
     mem_limit: 512m
 
@@ -102,8 +102,8 @@ services:
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set it in services/.env}
     networks: [services, data]
     depends_on:
-      postgres: { condition: service_healthy }
-      kafka-init: { condition: service_completed_successfully }
+      postgres: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
     cpus: 0.25
     mem_limit: 128m
 
@@ -120,9 +120,9 @@ services:
       Services__Inventory: http://inventory:8080/
     networks: [services, data]
     depends_on:
-      postgres: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
-      kafka-init: { condition: service_completed_successfully }
+      postgres: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
     cpus: 0.5
     mem_limit: 256m
 
@@ -136,7 +136,7 @@ services:
       PAYMENTS_DB_URL: postgresql+psycopg://payments:${PAYMENTS_DB_PASSWORD:?set it in services/.env}@postgres:5432/payments
     networks: [services, data]
     depends_on:
-      postgres: { condition: service_healthy }
+      postgres: {condition: service_healthy}
     cpus: 0.5
     mem_limit: 256m
 
@@ -158,8 +158,8 @@ services:
       start_period: 20s
     networks: [data]
     depends_on:
-      payments: { condition: service_healthy }   # builds the image and creates the schema first
-      rabbitmq: { condition: service_healthy }
+      payments: {condition: service_healthy}   # builds the image and creates the schema first
+      rabbitmq: {condition: service_healthy}
     cpus: 0.25
     mem_limit: 128m
 
@@ -182,7 +182,7 @@ services:
       TUNNEL_TOKEN: ${SHOP_TUNNEL_TOKEN:-}   # set in services/.env; cloudflared refuses to start without it
     networks: [edge]
     depends_on:
-      gateway: { condition: service_healthy }
+      gateway: {condition: service_healthy}
     cpus: 0.25
     mem_limit: 128m
   # --- Infrastructure -------------------------------------------------------
