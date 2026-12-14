@@ -1,7 +1,7 @@
 [project]
 name = "payments"
 version = "1.0.0"
-description = "Sample Tasks API for the DevSecOps pipeline"
+description = "Afro Market payments: fake payment provider behind RabbitMQ"
 requires-python = ">=3.12"
 
 [tool.pytest.ini_options]

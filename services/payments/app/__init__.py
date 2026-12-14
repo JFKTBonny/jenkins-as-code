@@ -1,9 +1,18 @@
-"""Sample Tasks API (Flask) for the DevSecOps pipeline."""
+"""Afro Market payments: a fake payment provider.
 
-from flask import Flask, jsonify, request
+Charges happen only through RabbitMQ (app.worker); this HTTP API is read-only.
+"""
+
+import secrets
+
+from flask import Flask, jsonify
+from flask_wtf.csrf import CSRFProtect
+from sqlalchemy import Engine, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import HTTPException
 
-from .store import MAX_TITLE_LENGTH, TaskStore
+from .db import payments, to_dict
+from .processing import UUID_RE
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -16,10 +25,14 @@ SECURITY_HEADERS = {
 }
 
 
-def create_app(store: TaskStore | None = None) -> Flask:
+def create_app(engine: Engine) -> Flask:
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 10 * 1024  # reject request bodies over 10 KB
-    tasks = store or TaskStore()
+    # Every route is a GET today and there are no cookies, but CSRF protection
+    # stays on so that a state-changing route added later is covered. The key
+    # only signs CSRF tokens, so a fresh one per process is enough.
+    app.config["SECRET_KEY"] = secrets.token_hex(32)
+    CSRFProtect(app)
 
     @app.after_request
     def add_security_headers(response):
@@ -33,38 +46,30 @@ def create_app(store: TaskStore | None = None) -> Flask:
 
     @app.get("/")
     def index():
-        return jsonify(service="payments", docs="/api/tasks")
+        return jsonify(service="payments", docs="/payments/<orderId>")
 
     @app.get("/health")
     def health():
         return jsonify(status="UP")
 
-    @app.get("/api/tasks")
-    def list_tasks():
-        return jsonify([t.to_dict() for t in tasks.find_all()])
+    @app.get("/ready")
+    def ready():
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            return jsonify(status="DATABASE_DOWN"), 503
+        return jsonify(status="READY")
 
-    @app.get("/api/tasks/<int:task_id>")
-    def get_task(task_id: int):
-        task = tasks.find_by_id(task_id)
-        if task is None:
+    @app.get("/payments/<order_id>")
+    def get_payment(order_id: str):
+        order_id = order_id.lower()
+        if not UUID_RE.match(order_id):
             return jsonify(error="not found"), 404
-        return jsonify(task.to_dict())
-
-    @app.post("/api/tasks")
-    def create_task():
-        payload = request.get_json(silent=True)
-        raw = payload.get("title") if isinstance(payload, dict) else None
-        title = raw.strip() if isinstance(raw, str) else ""
-        if not title or len(title) > MAX_TITLE_LENGTH:
-            message = f"title is required and must be at most {MAX_TITLE_LENGTH} characters"
-            return jsonify(error=message), 400
-        task = tasks.create(title)
-        return jsonify(task.to_dict()), 201, {"Location": f"/api/tasks/{task.id}"}
-
-    @app.delete("/api/tasks/<int:task_id>")
-    def delete_task(task_id: int):
-        if not tasks.delete(task_id):
+        with engine.connect() as conn:
+            row = conn.execute(select(payments).where(payments.c.order_id == order_id)).first()
+        if row is None:
             return jsonify(error="not found"), 404
-        return "", 204
+        return jsonify(to_dict(row))
 
     return app
