@@ -1,25 +1,21 @@
-# catalog — Java 21 / Spring Boot
+# catalog — Java 21 / Spring Boot 4
 
-Sample Tasks API used to exercise the DevSecOps `Jenkinsfile` in this folder.
-See the top-level README for the API, Jenkins setup, and how to trip each security gate.
+Products, prices and sold counts of the Afro Market, in Postgres (database `catalog`).
+Flyway owns the schema and seeds 18 products in six categories. A Kafka consumer (group
+`catalog`) reads `orders.events` and adds each `OrderPaid` to the sold counts, once per event.
 
-## Run locally
+| Path | What it does |
+|---|---|
+| `GET /products` | All products; `?category=spices`, `?sort=bestsellers`, or `?ids=a,b` (prices for orders) |
+| `GET /products/{id}`, `GET /categories` | One product; the six categories |
+| `POST /products`, `PUT /products/{id}` | Admin only: header `X-Admin-Token` = `INTERNAL_API_TOKEN` |
+| `GET /health`, `GET /ready` | Liveness; readiness (database reachable) |
 
-```bash
-mvn spring-boot:run
-curl -s localhost:8080/health
-curl -s -X POST localhost:8080/api/tasks -H 'Content-Type: application/json' -d '{"title":"hello"}'
-```
+Environment: `CATALOG_DB_URL`, `CATALOG_DB_USER`, `CATALOG_DB_PASSWORD`,
+`KAFKA_BOOTSTRAP_SERVERS`, `INTERNAL_API_TOKEN`.
 
 ## Test
 
 ```bash
-mvn test   # the pipeline also adds JaCoCo coverage
-```
-
-## Container
-
-```bash
-docker build -t catalog:dev .
-docker run --rm -p 8080:8080 --read-only --tmpfs /tmp catalog:dev
+mvn test    # H2 in PostgreSQL mode runs the real Flyway migrations; the Kafka listener is not started
 ```

@@ -13,23 +13,55 @@
     <relativePath/>
   </parent>
 
-  <groupId>com.example</groupId>
+  <groupId>com.afromarket</groupId>
   <artifactId>catalog</artifactId>
   <version>1.0.0</version>
   <name>catalog</name>
-  <description>Sample Tasks API for the DevSecOps pipeline</description>
+  <description>Afro Market catalog: products, prices and sold counts</description>
 
   <properties>
     <java.version>21</java.version>
     <!-- Read by `mvn sonar:sonar` in the pipeline -->
     <sonar.projectName>catalog</sonar.projectName>
-    <sonar.coverage.exclusions>**/Application.java</sonar.coverage.exclusions>
+    <sonar.coverage.exclusions>**/CatalogApplication.java</sonar.coverage.exclusions>
   </properties>
 
   <dependencies>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-webmvc</artifactId>
+    </dependency>
+
+    <!-- Products live in Postgres; Flyway owns the schema and the seed data -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-flyway</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-database-postgresql</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+
+    <!-- Reads orders.events (OrderPaid) to keep the sold counts -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-kafka</artifactId>
+    </dependency>
+
+    <!-- Unit tests run on H2 (PostgreSQL mode) so the pipeline needs no database -->
+    <dependency>
+      <groupId>com.h2database</groupId>
+      <artifactId>h2</artifactId>
+      <scope>test</scope>
     </dependency>
 
     <dependency>

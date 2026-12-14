@@ -1,4 +1,4 @@
-package com.example.app;
+package com.afromarket.catalog;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -15,9 +15,8 @@ public final class HealthCheck {
     }
 
     public static int run(String url) {
-        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
         HttpRequest request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(2)).GET().build();
-        try {
+        try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()) {
             HttpResponse<Void> response = client.send(request, HttpResponse.BodyHandlers.discarding());
             return response.statusCode() == 200 ? 0 : 1;
         } catch (InterruptedException e) {

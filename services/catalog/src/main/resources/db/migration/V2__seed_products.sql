@@ -1,0 +1,20 @@
+-- Seed products (ids are shared with the inventory seed). Prices in euro cents.
+INSERT INTO products (id, sku, name, description, category, origin, price_cents, currency, emoji) VALUES
+  ('a0000000-0000-4000-8000-000000000001', 'SPI-BERBERE', 'Berbere spice blend', 'Chili, fenugreek, korarima and ten more spices, roasted and ground in Addis Ababa. The base of doro wat.', 'spices', 'Ethiopia', 650, 'EUR', '🌶️'),
+  ('a0000000-0000-4000-8000-000000000002', 'SPI-SUYA', 'Suya spice (yaji)', 'Roasted peanut, ginger and cayenne rub for grilled suya skewers, from Kano.', 'spices', 'Nigeria', 590, 'EUR', '🔥'),
+  ('a0000000-0000-4000-8000-000000000003', 'SPI-RAS', 'Ras el hanout', 'The ''head of the shop'' blend of Fez: cumin, rose petals, cardamom and cinnamon.', 'spices', 'Morocco', 720, 'EUR', '✨'),
+  ('a0000000-0000-4000-8000-000000000004', 'SPI-JOLLOF', 'Jollof seasoning', 'Smoked paprika, thyme, curry leaf and bay for a party-sized pot of jollof rice.', 'spices', 'Ghana', 490, 'EUR', '🍅'),
+  ('a0000000-0000-4000-8000-000000000005', 'PAN-FONIO', 'Fonio grain, 1 kg', 'Ancient West African grain that cooks in five minutes. Naturally gluten free.', 'pantry', 'Mali', 890, 'EUR', '🌾'),
+  ('a0000000-0000-4000-8000-000000000006', 'PAN-BAOBAB', 'Baobab fruit powder', 'Wild-harvested baobab pulp from Kaolack, tangy and rich in vitamin C.', 'pantry', 'Senegal', 1150, 'EUR', '🌳'),
+  ('a0000000-0000-4000-8000-000000000007', 'PAN-MORINGA', 'Moringa leaf powder', 'Shade-dried moringa leaves, stone-milled. Stir into stews, smoothies or tea.', 'pantry', 'Nigeria', 850, 'EUR', '🍃'),
+  ('a0000000-0000-4000-8000-000000000008', 'TEA-YIRGA', 'Yirgacheffe coffee beans, 500 g', 'Washed heirloom Arabica from Gedeo, light roast with jasmine and lemon notes.', 'coffee-tea', 'Ethiopia', 1690, 'EUR', '☕'),
+  ('a0000000-0000-4000-8000-000000000009', 'TEA-ROOIBOS', 'Rooibos tea, 40 bags', 'Caffeine-free red bush tea from the Cederberg mountains.', 'coffee-tea', 'South Africa', 790, 'EUR', '🫖'),
+  ('a0000000-0000-4000-8000-000000000010', 'TEA-BISSAP', 'Bissap (hibiscus) flowers', 'Dried hibiscus calyces for the deep red bissap drink, hot or iced.', 'coffee-tea', 'Senegal', 560, 'EUR', '🌺'),
+  ('a0000000-0000-4000-8000-000000000011', 'BEA-SHEA', 'Raw shea butter, 250 g', 'Unrefined grade A shea butter, hand-churned by a women''s cooperative in Tamale.', 'beauty', 'Ghana', 1290, 'EUR', '🧴'),
+  ('a0000000-0000-4000-8000-000000000012', 'BEA-SOAP', 'African black soap', 'Alata samina made from plantain skin ash, cocoa pod and palm kernel oil.', 'beauty', 'Ghana', 690, 'EUR', '🧼'),
+  ('a0000000-0000-4000-8000-000000000013', 'TEX-KENTE', 'Kente cloth stole', 'Hand-woven Asante kente strip in gold, green and red, woven on a Bonwire loom.', 'textiles', 'Ghana', 4500, 'EUR', '🧣'),
+  ('a0000000-0000-4000-8000-000000000014', 'TEX-ANKARA', 'Ankara wax print, 6 yards', 'Bold cotton wax print, enough for a full outfit. Pattern varies.', 'textiles', 'Nigeria', 3200, 'EUR', '🎨'),
+  ('a0000000-0000-4000-8000-000000000015', 'TEX-BOGOLAN', 'Bogolan mudcloth throw', 'Cotton cloth dyed with fermented river mud by artisans in Ségou.', 'textiles', 'Mali', 6900, 'EUR', '🟫'),
+  ('a0000000-0000-4000-8000-000000000016', 'CRA-DJEMBE', 'Djembe drum, hand-carved', 'Lenke wood shell with goatskin head, tuned by hand in Conakry.', 'crafts', 'Guinea', 14900, 'EUR', '🥁'),
+  ('a0000000-0000-4000-8000-000000000017', 'CRA-BOLGA', 'Bolga market basket', 'Elephant-grass basket with a leather handle, woven in Bolgatanga.', 'crafts', 'Ghana', 3900, 'EUR', '🧺'),
+  ('a0000000-0000-4000-8000-000000000018', 'CRA-MAASAI', 'Maasai beaded bracelet', 'Glass-bead cuff in traditional Maasai colours, made in Kajiado.', 'crafts', 'Kenya', 1490, 'EUR', '📿');

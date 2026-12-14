@@ -1,4 +1,4 @@
-package com.example.app;
+package com.afromarket.catalog;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
