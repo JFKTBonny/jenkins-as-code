@@ -1,10 +1,12 @@
 # E-commerce microservices: architecture
 
-The five sample APIs in `services/` become one small shop. Each service keeps its
-stack and its 17-stage DevSecOps pipeline; its folder, Jenkins job, SonarQube project
-and Kubernetes Deployment are named after what it does, not after its framework.
+The five sample APIs in `services/` become one small shop: **Afro Market**, a demo shop for
+African products (spices, pantry, coffee and tea, beauty, textiles, crafts) with a storefront
+for shoppers and a back-office for the market team. Each service keeps its stack and its
+17-stage DevSecOps pipeline; its folder, Jenkins job, SonarQube project and Kubernetes
+Deployment are named after what it does, not after its framework.
 
-Last update: 2026-12-10.
+Last update: 2026-12-14 (all five services built; see section 6).
 
 ---
 
@@ -32,11 +34,11 @@ Two rules follow from this:
 
 | Folder (was) | Service | Stack | Owns | Talks to |
 |---|---|---|---|---|
-| `gateway/` (`nodejs/`) | **gateway** | Node 24, Express 5 | Carts (Redis), the storefront page | catalog, orders (REST); Redis |
+| `gateway/` (`nodejs/`) | **gateway** | Node 24, Express 5 | Sessions and carts (Redis), the storefront and back-office UI | catalog, inventory, orders (REST); Redis |
 | `catalog/` (`java-springboot/`) | **catalog** | Java 21, Spring Boot | Products, prices, sold counts (`catalog` DB) | Postgres; consumes Kafka `orders.events` |
 | `inventory/` (`golang/`) | **inventory** | Go | Stock and reservations (`inventory` DB) | Postgres; consumes Kafka `orders.events` |
 | `orders/` (`dotnet/`) | **orders** | .NET 10 | Orders, outbox (`orders` DB) | catalog, inventory (REST); RabbitMQ; produces Kafka `orders.events` |
-| `payments/` (`python/`) | **payments** | Python 3.13, Flask | Payments (`payments` DB) | Postgres; RabbitMQ (consumes requests, publishes results) |
+| `payments/` (`python/`) | **payments** | Python 3.13, Flask | Payments (`payments` DB) | Postgres; RabbitMQ (consumes requests, publishes results). Two processes from one image: the read-only API and the RabbitMQ worker (`payments-worker` in compose) |
 
 Only the **gateway** is published to the outside. The other four are reachable only on the
 internal network (compose) or through NetworkPolicies (Kubernetes).
@@ -47,6 +49,7 @@ flowchart LR
   GW -->|carts, cache,<br/>rate limit| R[(Redis)]
   GW -->|GET products| CAT[catalog<br/>Java]
   GW -->|POST orders| ORD[orders<br/>.NET]
+  GW -->|stock, restock| INV
   ORD -->|prices| CAT
   ORD -->|reserve stock| INV[inventory<br/>Go]
   ORD -->|payment.request| MQ{{RabbitMQ}}
@@ -104,7 +107,7 @@ What can go wrong, and what happens then:
 | Not enough stock | inventory answers `409`; orders answers `409`; nothing is saved |
 | Payment declined | order `CANCELLED`, `OrderCancelled` releases the stock |
 | payments is down | the request waits in RabbitMQ; checkout still answers `202` and the order stays `PENDING_PAYMENT` |
-| The payment never comes back | inventory releases reservations after 15 minutes; orders cancels orders that stay `PENDING_PAYMENT` longer than that |
+| The payment never comes back | orders cancels orders that stay `PENDING_PAYMENT` for 10 minutes (`OrderCancelled` releases the stock); as a safety net, inventory expires reservations after 15 minutes |
 | The same message is delivered twice | every consumer is idempotent (unique `orderId` / `eventId`) |
 | orders crashes after saving, before publishing | the **outbox** row is still there; the relay publishes it on restart |
 
@@ -118,16 +121,20 @@ Money is always an integer number of **cents** with a currency (`EUR`), never a 
 
 | Service | Method and path | Notes |
 |---|---|---|
-| gateway | `GET /api/products`, `GET /api/products/{id}` | Proxies catalog, cached 30 s in Redis |
+| gateway | `GET /api/session` | Creates the session; returns the CSRF token every `POST`/`PUT`/`DELETE` must send as `X-CSRF-Token` |
+| gateway | `GET /api/categories`, `GET /api/products` | Proxies catalog, cached 30 s in Redis, with the stock (cached 5 s) merged in |
 | gateway | `GET/PUT/DELETE /api/cart`, `PUT /api/cart/items/{productId}` | Cart in Redis, key `cart:{sessionId}`, 7-day TTL. The session cookie is `HttpOnly`, `SameSite=Strict` and `Secure` behind TLS |
-| gateway | `POST /api/checkout` | Body `{"paymentToken":"tok_ok"}` → `202 {orderId}` |
-| gateway | `GET /api/orders/{id}` | Only for the session that placed the order |
-| catalog | `GET /products`, `GET /products/{id}`, `GET /products?ids=a,b` | |
+| gateway | `POST /api/checkout` | Body `{"paymentToken":"tok_ok","shipping":{"name","city","country"}}` + `Idempotency-Key` → `202` order. A retry with the same key gets the same order |
+| gateway | `GET /api/orders`, `GET /api/orders/{id}` | Only the session's own orders. Orders stores `customerRef`, a SHA-256 of the session id, never the cookie itself |
+| gateway | `POST /api/admin/login`, `GET /api/admin/dashboard`, `POST /api/admin/restock` | Back-office, password `ADMIN_PASSWORD`; the session id is rotated at login |
+| catalog | `GET /products`, `GET /products/{id}`, `GET /products?ids=a,b`, `?category=`, `?sort=bestsellers`, `GET /categories` | |
 | catalog | `POST /products`, `PUT /products/{id}` | Admin only, guarded by an internal token |
-| inventory | `GET /stock/{productId}` | `{productId, available, reserved}` |
+| inventory | `GET /stock`, `GET /stock/{productId}` | `{productId, available, reserved}` |
+| inventory | `POST /stock/{productId}/restock` | `{quantity}`, admin only (internal token) |
 | inventory | `POST /reservations` | `{orderId, items:[{productId, quantity}]}` → `201`, or `409` if any item is short. All or nothing; idempotent on `orderId` |
 | orders | `POST /orders` | `{sessionId, items, paymentToken}` + `Idempotency-Key` header → `202` |
-| orders | `GET /orders/{id}` | |
+| orders | `GET /orders/{id}`, `GET /orders?customerRef=…`, `GET /orders?limit=n` | |
+| orders | `GET /orders/stats` | Back-office figures: orders by state, paid revenue, average basket, orders today, last 7 days |
 | payments | `GET /payments/{orderId}` | Read-only; charges happen only through RabbitMQ |
 
 Every service keeps `GET /health` (liveness) and adds `GET /ready` (readiness: its database
@@ -207,20 +214,22 @@ runs without TLS/SASL on the internal network.
 
 ---
 
-## 6. How it is built: one branch per step
+## 6. How it was built
 
-Each step gets its own feature branch from `develop`. It merges only when the pipelines of
-the services it touches are green.
+The plan was six steps, one branch each. On 2026-12-14 the user chose to build steps 2–6 together
+on **`feature/afro-market`** (cut from `feature/ecommerce-architecture`), working end to end in
+compose first, then with all five pipelines green before the pull request.
 
-| Step | Branch | Content | Done when |
-|---|---|---|---|
-| 1 | `feature/ecommerce-architecture` | This document, Postgres + Redis + RabbitMQ + Kafka in `services/compose.yaml` | `docker compose up` brings the four up healthy; the four databases exist with separate roles; the Kafka topic exists |
-| 2 | `feature/ecommerce-catalog` | catalog (Java): Postgres + Flyway, seed products, Kafka consumer | pipeline green; products served from Postgres |
-| 3 | `feature/ecommerce-inventory` | inventory (Go): reservations, expiry, Kafka consumer | pipeline green; concurrent reservations never oversell (test) |
-| 4 | `feature/ecommerce-payments` | payments (Python): RabbitMQ consumer, fake provider | pipeline green; a duplicate request charges once (test) |
-| 5 | `feature/ecommerce-orders` | orders (.NET): checkout, outbox, RabbitMQ + Kafka | pipeline green; a declined payment releases stock |
-| 6 | `feature/ecommerce-gateway` | gateway (Node): carts, cache, rate limit, storefront page | pipeline green; end-to-end script buys a product in compose |
+| Step | Content | State |
+|---|---|---|
+| 1 | This document; Postgres, Redis, RabbitMQ and Kafka in `services/compose.yaml` | done (`feature/ecommerce-architecture`) |
+| 2 | catalog (Java): Postgres + Flyway, 18 seeded products, Kafka consumer | done |
+| 3 | inventory (Go): reservations, expiry, restock, Kafka consumer; never oversells | done |
+| 4 | payments (Python): RabbitMQ worker, fake provider, charges once per order | done |
+| 5 | orders (.NET): checkout, outbox, RabbitMQ + Kafka, payment timeout, stats | done |
+| 6 | gateway (Node): sessions, basket, cache, rate limits, storefront and back-office UI; `scripts/ecommerce-e2e.sh` | done |
 
 Testing approach: the pipelines run **unit tests** with fakes in place of Postgres and the
-brokers, so they still need nothing but the build image. The full flow is checked by
-`scripts/ecommerce-e2e.sh` against `docker compose`.
+brokers (H2 for Java, SQLite for Python and .NET, a scripted fake DB for Go, in-memory Redis
+for Node), so they still need nothing but the build image. The full flow is checked by
+`scripts/ecommerce-e2e.sh` against `docker compose` (14 checks).

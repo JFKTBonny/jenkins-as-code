@@ -1,79 +1,77 @@
-# E-commerce microservices with DevSecOps Jenkinsfiles
+# Afro Market: e-commerce microservices with DevSecOps Jenkinsfiles
 
-Five services that together make a small shop, one per framework, each with its own
-`Jenkinsfile`, so every stage of the pipeline has real work to do. The design (roles,
-checkout flow, RabbitMQ and Kafka contracts) is in
-[docs/ecommerce-architecture.md](../docs/ecommerce-architecture.md).
+Five services, one per framework, that together run **Afro Market**, a demo shop for
+African products: spices from Ethiopia and Nigeria, Ghanaian shea butter and kente,
+Senegalese baobab and bissap, Guinean djembes. There is a storefront for shoppers and a
+back-office for the market team. Each service keeps its own `Jenkinsfile`, so every
+stage of the pipeline has real work to do. The design (roles, checkout flow, RabbitMQ
+and Kafka contracts) is in [docs/ecommerce-architecture.md](../docs/ecommerce-architecture.md).
 
-> **Work in progress.** The folders already carry their shop names. Their code is still the
-> sample Tasks API described below until each service's step of the build plan lands.
+| Folder (= app name, Jenkins job, Sonar project, k8s Deployment) | Role | Stack | Talks to | Pipeline-specific tooling |
+|---|---|---|---|---|
+| `gateway/` | Storefront + back-office UI, sessions, basket, cache, rate limits | Node.js 24, Express 5, Helmet | Redis; catalog, inventory, orders (REST) | Jest + jest-junit, npm audit |
+| `catalog/` | Products, prices, sold counts | Java 21, Spring Boot 4, Flyway | Postgres; Kafka `orders.events` | JaCoCo, sonar-maven-plugin, OWASP Dependency-Check |
+| `inventory/` | Stock, reservations, expiry, restock | Go, pgx, kafka-go | Postgres; Kafka `orders.events` | gotestsum, gosec, govulncheck |
+| `orders/` | Checkout, order states, outbox, stats | .NET 10, EF Core (Npgsql) | Postgres; catalog, inventory (REST); RabbitMQ; Kafka | xUnit, coverlet, dotnet-sonarscanner |
+| `payments/` | Fake payment provider (API + RabbitMQ worker) | Python 3.13, Flask, SQLAlchemy, pika | Postgres; RabbitMQ | pytest-cov, Bandit, pip-audit |
 
-| Folder (= app name, Jenkins job, Sonar project, k8s Deployment) | Role | Stack | Pipeline-specific tooling it exercises |
-|---|---|---|---|
-| `gateway/` | Storefront entry point, carts | Node.js 24, Express 5, Helmet | Jest + jest-junit, npm audit |
-| `catalog/` | Products and prices | Java 21, Spring Boot 3.5, Maven | JaCoCo, sonar-maven-plugin, OWASP Dependency-Check |
-| `inventory/` | Stock and reservations | Go, standard library only | gotestsum, gosec, govulncheck |
-| `orders/` | Checkout and order state | .NET 10 minimal API | xUnit, coverlet, dotnet-sonarscanner |
-| `payments/` | Fake payment provider | Python 3.13, Flask, Gunicorn | pytest-cov, Bandit, pip-audit |
+## What a purchase does
 
-## What's in each app
+1. The browser talks only to the **gateway** (session cookie + CSRF token). The basket lives in Redis.
+2. Checkout: the gateway calls **orders** with an `Idempotency-Key`. Orders takes current
+   prices from **catalog**, holds the stock in **inventory** (all or nothing, never oversold),
+   then saves the order and two outbox messages in one transaction, and answers `202`.
+3. The outbox relay sends `payment.request` to RabbitMQ and `OrderPlaced` to Kafka.
+4. The **payments** worker charges once per order (test tokens only) and answers `payment.result`.
+5. Orders marks the order `PAID` or `CANCELLED` and publishes `OrderPaid` / `OrderCancelled`.
+6. Inventory commits or releases the reservation; catalog adds to the sold counts.
+7. The order page polls until the order settles; the back-office shows it within 5 seconds.
 
-```
-<app>/
-├── Jenkinsfile                 # the matching DevSecOps pipeline (APP_NAME already set)
-├── Dockerfile                  # multi-stage, non-root (UID 10001), HEALTHCHECK
-├── .dockerignore / .gitignore  # keep pipeline caches (.tools, .m2, node_modules…) out
-├── k8s/deployment.yaml         # hardened Deployment + Service + NetworkPolicy
-├── sonar-project.properties    # Node/Python/Go (Java uses pom.xml, .NET uses the scanner)
-├── src … / tests …             # app code and tests
-└── README.md                   # run / test / container commands
-```
+## The UI
 
-## The current API (identical in all five, until each is rewritten)
+| Page | What it shows |
+|---|---|
+| `#/` | The market: products by category, stock badges ("Only 4 left", "Sold out") |
+| `#/cart`, `#/checkout` | Basket, delivery details, test payment method (approved / declined / insufficient funds) |
+| `#/orders`, `#/orders/{id}` | My orders, and a live progress view of one order |
+| `#/admin` | Back-office (password `ADMIN_PASSWORD`): revenue, orders today, average basket, 7-day revenue chart, order states, best sellers, low-stock alerts with restock, latest orders, full inventory |
 
-| Method | Path | Result |
-|---|---|---|
-| GET | `/` | service info |
-| GET | `/health` | `{"status":"UP"}`, used by probes and the HEALTHCHECK |
-| GET | `/api/tasks` | list tasks |
-| POST | `/api/tasks` | body `{"title":"…"}` (1–200 chars) → `201` + `Location` header, or `400` |
-| GET | `/api/tasks/{id}` | `200` or `404` |
-| DELETE | `/api/tasks/{id}` | `204` or `404` |
+Plain HTML, CSS and one ES module in `gateway/public/`: no framework and no build step, and a
+strict Content-Security-Policy (`script-src 'self'`, no inline code). It follows the OS
+light/dark setting.
 
-Data is in memory. Every response carries security headers (`X-Content-Type-Options`,
-`X-Frame-Options`, `Content-Security-Policy`, `Cache-Control: no-store`…), so the
-OWASP ZAP baseline scan has clean results. Errors are JSON with no stack traces, and
-request bodies are capped at 10 KB.
+## Run the shop locally
 
-## Run all five locally
-
-`compose.yaml` builds every service from its own Dockerfile and runs it with
-the hardening from its `k8s/deployment.yaml`: read-only root filesystem,
-writable `/tmp`, all capabilities dropped, no privilege escalation, and the
-same CPU and memory limits.
+`compose.yaml` builds every service from its own Dockerfile and runs it with the hardening
+from its `k8s/deployment.yaml`: read-only root filesystem, writable `/tmp`, all capabilities
+dropped, no privilege escalation, and the same CPU and memory limits.
 
 ```bash
 cd services
+cp .env.example .env                 # then set a random value for every password (see the file)
 docker compose up -d --build
-docker compose ps                                  # wait for (healthy)
-curl -s localhost:8083/health                      # {"status":"UP"}
-curl -s -X POST -H 'Content-Type: application/json' \
-     -d '{"title":"try me"}' localhost:8083/api/tasks
-docker compose down
+docker compose ps                    # wait until all services are (healthy)
+xdg-open http://localhost:8084       # the storefront; the back-office is at #/admin
+../scripts/ecommerce-e2e.sh          # 14 end-to-end checks through the gateway
+docker compose down                  # add -v to also delete the data
 ```
 
-| Service | URL (127.0.0.1 only) |
+Only two things are published, both on `127.0.0.1`:
+
+| What | URL |
 |---|---|
-| orders | http://localhost:8081 |
-| inventory | http://localhost:8082 |
-| catalog | http://localhost:8083 |
-| gateway | http://localhost:8084 |
-| payments | http://localhost:8085 |
+| Afro Market (gateway) | http://localhost:8084 |
 | RabbitMQ management UI | http://localhost:15672 (user and password from `.env`) |
 
-Postgres, Redis and Kafka are not published: they sit on the internal `shop-data`
-network. Copy `.env.example` to `.env` first (the file explains how to generate the
-passwords).
+The other services answer on the internal `shop-services` network. Postgres, Redis and
+Kafka sit on `shop-data`, which has no route out. To look inside:
+
+```bash
+docker compose exec postgres psql -U postgres -d orders -c 'select status, count(*) from orders group by 1'
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 \
+  --topic orders.events --from-beginning --max-messages 5
+docker compose logs -f payments-worker orders
+```
 
 ## How each stage is satisfied
 
@@ -81,26 +79,22 @@ passwords).
 |---|---|
 | Secrets scan | No secrets anywhere in the code |
 | Build | Standard project files (`pom.xml`, `package-lock.json`, `requirements.txt`, `.slnx`, `go.mod`) |
-| Unit tests & coverage | Tests cover every endpoint, validation, and error paths. Coverage is about 100% for Node and Python and 82% for Go, with entry points excluded |
+| Unit tests & coverage | Unit tests with fakes in place of Postgres and the brokers (H2 for Java, SQLite for Python and .NET, a scripted fake for Go), so the build image is all a pipeline needs. Coverage: gateway 99%, payments 99%, catalog 96%, inventory 92%, orders 84% |
 | SAST | Code written to pass Bandit and gosec, e.g. Go servers set timeouts and Python binds through the Gunicorn command rather than in code |
-| Quality gate | High coverage on new code, so the default "Sonar way" gate passes |
+| Quality gate | Zero issues and zero hotspots in a local SonarQube run of each service, coverage above 80% |
 | SCA | Pinned, current dependencies |
 | IaC scan (Checkov) | Passes all Dockerfile and Kubernetes checks |
 | Image build / scan | Slim or distroless runtimes. npm is removed from the Node runtime image |
 | Deploy | Deployment is named after `APP_NAME`, with a container named `app`, as `kubectl set image` expects |
-| DAST | `/` and `/health` return headers ZAP checks for |
+| DAST | Every response carries the headers ZAP checks for; the gateway adds a strict CSP for its UI |
 
 ## Wire one into Jenkins
 
-> **Status:** these pipelines do not run on this repository's Jenkins yet. They need:
-> - an agent labelled `docker` built from `agents/devsecops` (Docker CLI and every security tool),
->   and the build images from `agents/build/`: run `scripts/build-agent-images.sh`;
-> - the `docker-workflow`, `sonar` and `warnings-ng` plugins;
-> - a SonarQube server named `sonarqube`, with a webhook to `https://<jenkins>/sonarqube-webhook/`;
-> - the credentials `registry-creds`, `cosign-key`, `cosign-password`, `kubeconfig-staging`,
->   `kubeconfig-prod` and, for Java, `nvd-api-key`.
->
-> Setting this up is planned as a separate change.
+> **Status:** the five pipelines run on this repository's Jenkins as the multibranch jobs
+> `services/<app>` (green since 2026-12-09). They rely on the `docker` agent built from
+> `agents/devsecops`, the build images from `agents/build/` (`scripts/build-agent-images.sh`),
+> the SonarQube server `sonarqube`, and, for the `main`-only stages, the registry, cosign and
+> kubeconfig credentials. The steps below are for running one of them elsewhere.
 
 1. Push a folder as its own Git repository. The `Jenkinsfile` must sit at the repo root.
 2. Edit `REGISTRY` and `STAGING_URL` at the top of the `Jenkinsfile`.
@@ -134,31 +128,28 @@ Then revert.
 
 ## What was verified
 
-Checked on 2026-12-08, each app in its pipeline's build image:
+Checked on 2026-12-14, each service in its pipeline's build image, then the whole shop in compose:
 
-| App | Build and tests | Security checks |
-|---|---|---|
-| Node.js | 6 tests pass, coverage threshold met | `npm audit --omit=dev --audit-level=high`: no findings |
-| Python | 10 tests, 100% coverage | Bandit and pip-audit: no findings |
-| Go | `go vet`, 7 tests with `-race`, 83% coverage | gosec (pipeline flags) and govulncheck: no findings |
-| .NET | Release build, 10 tests pass | `dotnet list package --vulnerable`: none |
-| Java | 7 tests pass | Not run: OWASP Dependency-Check needs an NVD API key |
+| Service | Tests | Coverage | Security checks |
+|---|---|---|---|
+| gateway | 32 Jest tests | 99% lines | `npm audit --omit=dev`: no findings |
+| catalog | 14 tests (MockMvc + H2) | 96% | Not run locally: OWASP Dependency-Check needs the NVD key |
+| inventory | 27 tests with `-race` | 92% (pgx adapter and `main.go` are e2e only) | gosec and govulncheck: no findings |
+| orders | 30 xUnit tests (WebApplicationFactory + SQLite) | 84% | 0 build warnings (Roslyn analyzers) |
+| payments | 33 pytest tests | 99% | Bandit and pip-audit: no findings |
 
-The Node.js and Go images were built and their HEALTHCHECK commands run in a read-only
-container.
+- A SonarQube analysis of each service (same scanners as the pipelines, temporary project keys)
+  reported 0 issues, 0 hotspots and 0% duplication.
+- `docker compose up` brings all 10 containers to healthy, and `scripts/ecommerce-e2e.sh` passes
+  its 14 checks: approved and declined payments, stock committed and released through Kafka,
+  sold counts updated, idempotent retry, over-stock refused, back-office figures.
 
-**Not verified yet:** Semgrep, Checkov, Trivy, SonarQube, and a full pipeline run in Jenkins.
+## Known gaps
 
-Go's three gosec findings in `main.go` are false positives. The health probe only calls
-`127.0.0.1` with a validated integer port. Each one is suppressed with `#nosec` and a
-written reason, so reviewers can see it.
-
-## Before the first run
-
-- **Bump dependency versions.** Spring Boot `3.5.6` and the .NET test packages are pinned
-  to versions known to exist, but may be behind current patches. Older patches will fail
-  the SCA gate, which is a good first test of it. Use `mvn versions:update-parent` and
-  `dotnet list package --outdated`.
-- **Go version:** `go.mod` says `go 1.24`, and the build uses the `golang:1.26` image.
-  If Trivy reports standard-library CVEs from `go.mod`, add a
-  `toolchain go1.26.x` line with the current patch.
+- **Kubernetes:** the manifests still deploy each service on its own. Running the whole shop
+  in a cluster (Postgres, Redis, RabbitMQ and Kafka, Secrets, the payments worker as a second
+  Deployment, NetworkPolicies for each arrow) is part of the k3d phase of the roadmap.
+- **Service-to-service calls are not authenticated** except the admin endpoints (shared
+  `INTERNAL_API_TOKEN`); mTLS is planned in phase 8.
+- **Schemas:** catalog uses Flyway migrations; inventory and payments create their tables if
+  missing; orders uses EF Core `EnsureCreated`. EF migrations are a later step.

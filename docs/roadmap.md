@@ -188,15 +188,17 @@ This changes the deployment model, not just the tooling:
 
 ### Track E: E-commerce domain
 
-The five services become a shop that uses Postgres, Redis, RabbitMQ and Kafka. The design,
-contracts and six steps (one branch each) are in
+The five services become **Afro Market**, a shop for African products with a storefront and a
+back-office, using Postgres, Redis, RabbitMQ and Kafka. The design and contracts are in
 [ecommerce-architecture.md](ecommerce-architecture.md). It runs alongside phases 6–11: each later
 phase then has real services that talk to each other to work with (more NetworkPolicies, more
 images to sign, more to observe).
 
 - [x] Step 1: architecture, shared infrastructure in `services/compose.yaml`, folders renamed
       after their role (`gateway`, `catalog`, `inventory`, `orders`, `payments`)
-- [ ] Steps 2–6: catalog, inventory, payments, orders, gateway + end-to-end script
+- [x] Steps 2–6, delivered together on `feature/afro-market` (2026-12-14): catalog, inventory,
+      payments, orders, gateway with the storefront and back-office UI, `scripts/ecommerce-e2e.sh`
+- [ ] The whole shop on Kubernetes (with the k3d phase)
 
 **Done when:** `scripts/ecommerce-e2e.sh` buys a product through the gateway in compose, a declined
 payment releases its stock, and all five pipelines are green.
