@@ -1,62 +1,109 @@
 'use strict';
 
+const path = require('node:path');
 const express = require('express');
 const helmet = require('helmet');
-const { TaskStore, MAX_TITLE_LENGTH } = require('./taskStore');
+const { sessionMiddleware } = require('./session');
+const { shopRoutes } = require('./shop');
+const { adminRoutes } = require('./admin');
+const { UpstreamError } = require('./services');
 
-function createApp(store = new TaskStore()) {
-  // Stateless JSON API: no cookies or sessions, and only application/json
-  // bodies are parsed (cross-site browsers need a CORS preflight for that),
-  // so there is no ambient credential for CSRF to abuse.
+/** Express middleware that answers 429 once `max` hits per window are used up. */
+function rateLimit(store, { name, max, windowSeconds, keyOf }) {
+  return async (req, res, next) => {
+    try {
+      const count = await store.hit(`${name}:${keyOf(req)}`, windowSeconds);
+      if (count > max) {
+        res.set('Retry-After', String(windowSeconds));
+        return res.status(429).json({ error: 'too many requests, slow down' });
+      }
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+/**
+ * The storefront: the web UI (public/) and the /api the UI calls. Only the
+ * gateway is published; it talks to catalog, inventory and orders inside
+ * the network, and keeps sessions, carts and caches in Redis.
+ */
+function createApp({ store, services, adminPassword = '', secureCookies = false, logger = console }) {
+  // Session cookies are SameSite=Strict, and every POST/PUT/DELETE must carry
+  // the session's X-CSRF-Token header (checked in session.js), which a
+  // cross-site form can neither read nor send.
   // nosemgrep: javascript.express.security.audit.express-check-csurf-middleware-usage.express-check-csurf-middleware-usage
   const app = express();
+  app.disable('x-powered-by');
 
-  // Security headers (CSP, X-Content-Type-Options, X-Frame-Options, ...) and no X-Powered-By
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'"],
+          imgSrc: ["'self'", 'data:'],
+          connectSrc: ["'self'"],
+          fontSrc: ["'self'"],
+          objectSrc: ["'none'"],
+          baseUri: ["'none'"],
+          formAction: ["'self'"],
+          frameAncestors: ["'none'"],
+        },
+      },
+      strictTransportSecurity: secureCookies,
+    }),
+  );
   app.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
+    res.set('Permissions-Policy', 'geolocation=(), camera=(), microphone=()');
     next();
   });
-  app.use(express.json({ limit: '10kb' }));
 
-  app.get('/', (req, res) => res.json({ service: 'gateway', docs: '/api/tasks' }));
   app.get('/health', (req, res) => res.json({ status: 'UP' }));
-
-  app.get('/api/tasks', (req, res) => res.json(store.findAll()));
-
-  app.get('/api/tasks/:id', (req, res) => {
-    const task = store.findById(Number(req.params.id));
-    if (!task) return res.status(404).json({ error: 'not found' });
-    return res.json(task);
-  });
-
-  app.post('/api/tasks', (req, res) => {
-    const raw = req.body && typeof req.body.title === 'string' ? req.body.title : '';
-    const title = raw.trim();
-    if (!title || title.length > MAX_TITLE_LENGTH) {
-      return res
-        .status(400)
-        .json({ error: `title is required and must be at most ${MAX_TITLE_LENGTH} characters` });
+  app.get('/ready', async (req, res) => {
+    try {
+      await store.ping();
+      res.json({ status: 'READY' });
+    } catch {
+      res.status(503).json({ status: 'REDIS_DOWN' });
     }
-    const task = store.create(title);
-    return res.status(201).location(`/api/tasks/${task.id}`).json(task);
   });
 
-  app.delete('/api/tasks/:id', (req, res) => {
-    if (!store.delete(Number(req.params.id))) return res.status(404).json({ error: 'not found' });
-    return res.status(204).end();
-  });
+  app.use(express.static(path.join(__dirname, '..', 'public'), { index: 'index.html', maxAge: 0 }));
+
+  const limits = {
+    api: rateLimit(store, { name: 'api', max: 300, windowSeconds: 60, keyOf: (req) => req.ip }),
+    checkout: rateLimit(store, { name: 'checkout', max: 10, windowSeconds: 60, keyOf: (req) => req.sid }),
+    login: rateLimit(store, { name: 'login', max: 5, windowSeconds: 60, keyOf: (req) => req.ip }),
+  };
+
+  const api = express.Router();
+  api.use(limits.api);
+  api.use(express.json({ limit: '10kb' }));
+  api.use(sessionMiddleware(store, { secureCookies }));
+  api.use(shopRoutes({ store, services, limits }));
+  api.use('/admin', adminRoutes({ store, services, adminPassword, secureCookies, limits }));
+  app.use('/api', api);
 
   app.use((req, res) => res.status(404).json({ error: 'not found' }));
 
   // Generic error handler: never leak stack traces to clients
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
-    const status = err.status && err.status >= 400 && err.status < 500 ? err.status : 500;
-    res.status(status).json({ error: status === 500 ? 'internal error' : 'bad request' });
+    if (err instanceof UpstreamError || err.status === 502) {
+      logger.warn(err.message);
+      return res.status(503).json({ error: 'the shop is busy, try again in a moment' });
+    }
+    const status = err.status >= 400 && err.status < 500 ? err.status : 500;
+    if (status === 500) logger.error(err);
+    return res.status(status).json({ error: status === 500 ? 'internal error' : 'bad request' });
   });
 
   return app;
 }
 
-module.exports = { createApp };
+module.exports = { createApp, rateLimit };

@@ -1,25 +1,28 @@
 # gateway — Node.js 24 / Express 5
 
-Sample Tasks API used to exercise the DevSecOps `Jenkinsfile` in this folder.
-See the top-level README for the API, Jenkins setup, and how to trip each security gate.
+The Afro Market storefront: serves the web UI (`public/`) and the `/api` it calls, keeps
+sessions, baskets, a short response cache and rate-limit counters in Redis, and calls
+catalog, inventory and orders inside the network. The only service published to the outside.
 
-## Run locally
+| Path | What it does |
+|---|---|
+| `GET /api/session` | Creates the session (cookie `sid`: HttpOnly, SameSite=Strict, Secure behind TLS) and returns the CSRF token |
+| `GET /api/categories`, `GET /api/products?category=&sort=bestsellers` | Catalog (cached 30 s) with stock merged in (cached 5 s) |
+| `GET /api/cart`, `PUT /api/cart/items/{productId}`, `DELETE /api/cart` | The basket (Redis, 7 days) |
+| `POST /api/checkout` | `{paymentToken, shipping:{name,city,country}}` + `Idempotency-Key` → `202` order |
+| `GET /api/orders`, `GET /api/orders/{id}` | The session's own orders only (others answer 404) |
+| `POST /api/admin/login`, `/logout` | Back-office login (`ADMIN_PASSWORD`); the session id is rotated |
+| `GET /api/admin/dashboard`, `POST /api/admin/restock` | Back-office figures and restocking |
 
-```bash
-npm ci && npm start
-curl -s localhost:8080/health
-curl -s -X POST localhost:8080/api/tasks -H 'Content-Type: application/json' -d '{"title":"hello"}'
-```
+Every `POST`/`PUT`/`DELETE` needs the `X-CSRF-Token` header. Rate limits: 300 API calls a
+minute per IP, 10 checkouts a minute per session, 5 logins a minute per IP.
+Environment: `REDIS_URL`, `CATALOG_URL`, `INVENTORY_URL`, `ORDERS_URL` (required),
+`ADMIN_PASSWORD`, `INTERNAL_API_TOKEN`, `COOKIE_SECURE`.
 
 ## Test
 
 ```bash
-npm test   # Jest + coverage + JUnit XML in reports/junit
+npm ci && npx jest --coverage     # fakes for Redis and the services: no infrastructure needed
 ```
 
-## Container
-
-```bash
-docker build -t gateway:dev .
-docker run --rm -p 8080:8080 --read-only --tmpfs /tmp gateway:dev
-```
+Run the whole shop with `docker compose up` in `services/` (see `../README.md`).
