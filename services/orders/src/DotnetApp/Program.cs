@@ -1,21 +1,23 @@
 using DotnetApp;
+using Microsoft.EntityFrameworkCore;
 
-var port = Environment.GetEnvironmentVariable("PORT") ?? "8080";
+var port = int.TryParse(Environment.GetEnvironmentVariable("PORT"), out var p) && p is > 0 and < 65536 ? p : 8080;
 
 // `dotnet DotnetApp.dll --healthcheck` is used by the Docker HEALTHCHECK
 if (args.Contains("--healthcheck"))
 {
-    return await HealthProbe.RunAsync(new Uri($"http://127.0.0.1:{port}/health"));
+    return await HealthProbe.RunAsync(HealthProbe.LocalUrl(port));
 }
 
 var builder = WebApplication.CreateBuilder(args);
-builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 builder.WebHost.ConfigureKestrel(options =>
 {
+    // Plain HTTP inside the cluster network; TLS ends at the ingress / proxy
+    options.ListenAnyIP(port);
     options.AddServerHeader = false;
     options.Limits.MaxRequestBodySize = 10 * 1024;
 });
-builder.Services.AddSingleton<TaskStore>();
+builder.Services.AddShop(builder.Configuration);
 builder.Services.AddProblemDetails();
 
 var app = builder.Build();
@@ -25,46 +27,18 @@ app.UseStatusCodePages();
 app.Use(async (context, next) =>
 {
     var headers = context.Response.Headers;
-    headers["X-Content-Type-Options"] = "nosniff";
-    headers["X-Frame-Options"] = "DENY";
-    headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'";
+    headers.XContentTypeOptions = "nosniff";
+    headers.XFrameOptions = "DENY";
+    headers.ContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'";
     headers["Referrer-Policy"] = "no-referrer";
-    headers["Cache-Control"] = "no-store";
+    headers.CacheControl = "no-store";
     headers["Cross-Origin-Resource-Policy"] = "same-origin";
     headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=()";
     await next(context);
 });
 
-app.MapGet("/", () => Results.Ok(new { service = "orders", docs = "/api/tasks" }));
-app.MapGet("/health", () => Results.Ok(new { status = "UP" }));
+OrderEndpoints.Map(app);
 
-var tasks = app.MapGroup("/api/tasks");
-
-tasks.MapGet("/", (TaskStore store) => Results.Ok(store.FindAll()));
-
-tasks.MapGet("/{id:long}", (long id, TaskStore store) =>
-    store.FindById(id) is { } task ? Results.Ok(task) : Results.NotFound());
-
-tasks.MapPost("/", (CreateTaskRequest? request, TaskStore store) =>
-{
-    var title = request?.Title?.Trim() ?? string.Empty;
-    if (title.Length == 0 || title.Length > TaskStore.MaxTitleLength)
-    {
-        return Results.BadRequest(new
-        {
-            error = $"title is required and must be at most {TaskStore.MaxTitleLength} characters",
-        });
-    }
-
-    var task = store.Create(title);
-    return Results.Created($"/api/tasks/{task.Id}", task);
-});
-
-tasks.MapDelete("/{id:long}", (long id, TaskStore store) =>
-    store.Delete(id) ? Results.NoContent() : Results.NotFound());
-
+await Startup.EnsureDatabaseAsync(app.Services, app.Lifetime.ApplicationStopping);
 await app.RunAsync();
 return 0;
-
-/// <summary>Exposed so WebApplicationFactory&lt;Program&gt; can host the app in tests.</summary>
-public partial class Program { }

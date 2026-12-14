@@ -10,4 +10,17 @@
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Orders and the outbox live in Postgres (database and role "orders") -->
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <!-- payment.request out, payment.result in -->
+    <PackageReference Include="RabbitMQ.Client" Version="7.3.0" />
+    <!-- orders.events out -->
+    <PackageReference Include="Confluent.Kafka" Version="2.16.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DotnetApp.Tests" />
+  </ItemGroup>
+
 </Project>

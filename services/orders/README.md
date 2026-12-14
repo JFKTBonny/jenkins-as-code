@@ -1,25 +1,22 @@
-# orders — .NET 10 / ASP.NET Core minimal API
+# orders — .NET 10
 
-Sample Tasks API used to exercise the DevSecOps `Jenkinsfile` in this folder.
-See the top-level README for the API, Jenkins setup, and how to trip each security gate.
+Checkout and order state of the Afro Market, in Postgres (database `orders`, EF Core).
 
-## Run locally
+- `POST /orders` (`Idempotency-Key` header): prices from catalog, stock held by inventory,
+  then the order and two **outbox** rows (`payment.request`, `OrderPlaced`) saved in one
+  transaction → `202 PENDING_PAYMENT`.
+- The outbox relay publishes to RabbitMQ (publisher confirms) and Kafka (`acks=all`,
+  idempotent producer), in order, at least once.
+- `orders.payment-results` (RabbitMQ) sets the order `PAID` or `CANCELLED` and queues
+  `OrderPaid` / `OrderCancelled`; orders still pending after 10 minutes are cancelled.
+- `GET /orders/{id}`, `GET /orders?customerRef=…`, `GET /orders?limit=20`, `GET /orders/stats`
+  (back-office figures), `GET /health`, `GET /ready`.
 
-```bash
-dotnet run --project src/DotnetApp
-curl -s localhost:8080/health
-curl -s -X POST localhost:8080/api/tasks -H 'Content-Type: application/json' -d '{"title":"hello"}'
-```
+Configuration: `ConnectionStrings__Orders`, `RabbitMQ__Url`, `Kafka__BootstrapServers`,
+`Services__Catalog`, `Services__Inventory`.
 
 ## Test
 
 ```bash
-dotnet test
-```
-
-## Container
-
-```bash
-docker build -t orders:dev .
-docker run --rm -p 8080:8080 --read-only --tmpfs /tmp orders:dev
+dotnet test    # the real app on SQLite in memory, with fakes for catalog, inventory and the brokers
 ```
