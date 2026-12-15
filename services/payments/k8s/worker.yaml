@@ -1,0 +1,114 @@
+# The fake payment provider: consumes payment.request from RabbitMQ and answers
+# payment.result. Same image as the payments API, another command.
+# The pipeline rolls out both:  kubectl set image deployment/payments-worker app=<image>
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-worker
+  labels:
+    app: payments-worker
+  annotations:
+    checkov.io/skip1: CKV_K8S_21=Namespace is supplied with kubectl -n per environment
+    checkov.io/skip2: CKV_K8S_43=Image is set by the pipeline (signed and verified with cosign)
+    checkov.io/skip3: CKV_K8S_35=The app reads its configuration from environment variables; mounted secret files are a tracked follow-up
+spec:
+  # Competing consumers on one queue: more replicas would share the work, and
+  # the unique key on order_id keeps every order charged once.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: payments-worker
+  template:
+    metadata:
+      labels:
+        app: payments-worker
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app                      # same name as in the API, for `kubectl set image`
+          image: registry.example.com/team/payments:1.0.0
+          imagePullPolicy: Always
+          command: ["python", "-m", "app.worker"]
+          envFrom:
+            - secretRef:
+                name: payments-worker-secrets   # PAYMENTS_DB_URL, RABBITMQ_URL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+              ephemeral-storage: 16Mi
+            limits:
+              cpu: "250m"
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities:
+              drop: ["ALL"]
+          # No HTTP port: the worker touches /tmp/payments-worker.alive every
+          # second while it consumes; the probe checks the file is fresh.
+          readinessProbe:
+            exec:
+              command: ["python", "-c", "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/payments-worker.alive') < 30 else 1)"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: ["python", "-c", "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/payments-worker.alive') < 30 else 1)"]
+            initialDelaySeconds: 120
+            periodSeconds: 20
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+# Nobody calls the worker. It reaches Postgres and RabbitMQ, nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: payments-worker
+  labels:
+    app: payments-worker
+  annotations:
+    checkov.io/skip1: CKV_K8S_21=Namespace is supplied with kubectl -n per environment
+spec:
+  podSelector:
+    matchLabels:
+      app: payments-worker
+  policyTypes: ["Ingress", "Egress"]
+  # No ingress rules: with Ingress in policyTypes, all incoming traffic is denied
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: rabbitmq
+      ports:
+        - protocol: TCP
+          port: 5672

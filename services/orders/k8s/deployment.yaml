@@ -1,5 +1,6 @@
-# Hardened Deployment + Service for orders.
-# Apply per environment:  kubectl apply -n staging -f k8s/
+# Hardened Deployment + Service + NetworkPolicy for orders.
+# The whole shop:      kubectl apply -k services/          (see services/infra/k8s/HOW-IT-WAS-BUILT.md)
+# This service alone:  kubectl apply -n staging -k k8s/    (needs the infra and the Secret "orders-secrets")
 # The pipeline then rolls out new images with:  kubectl set image deployment/orders app=<image>
 apiVersion: apps/v1
 kind: Deployment
@@ -8,11 +9,16 @@ metadata:
   labels:
     app: orders
   annotations:
-    # Namespace comes from `kubectl -n`, and the pipeline sets the image tag at deploy time
+    # Namespace comes from kustomize or `kubectl -n`, and the pipeline sets the image tag at deploy time
     checkov.io/skip1: CKV_K8S_21=Namespace is supplied with kubectl -n per environment
     checkov.io/skip2: CKV_K8S_43=Image is set by the pipeline (signed and verified with cosign)
+    checkov.io/skip3: CKV_K8S_35=The app reads its configuration from environment variables; mounted secret files are a tracked follow-up
 spec:
-  replicas: 2
+  # One replica on purpose: every replica runs the outbox relay, and the relay
+  # does not claim rows yet (SELECT … FOR UPDATE SKIP LOCKED), so two replicas
+  # would publish each message twice. The consumers deduplicate, so it would
+  # still be correct, just wasteful. Scale up once the relay claims rows.
+  replicas: 1
   selector:
     matchLabels:
       app: orders
@@ -22,6 +28,7 @@ spec:
         app: orders
     spec:
       automountServiceAccountToken: false
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -39,6 +46,15 @@ spec:
           env:
             - name: PORT
               value: "8080"
+            - name: Kafka__BootstrapServers
+              value: kafka:9092
+            - name: Services__Catalog
+              value: http://catalog/
+            - name: Services__Inventory
+              value: http://inventory/
+          envFrom:
+            - secretRef:
+                name: orders-secrets     # ConnectionStrings__Orders, RabbitMQ__Url
           resources:
             requests:
               cpu: 100m
@@ -54,17 +70,22 @@ spec:
             privileged: false
             capabilities:
               drop: ["ALL"]
-          readinessProbe:
+          # It listens only once the database schema exists: allow up to 3 minutes
+          startupProbe:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
             periodSeconds: 10
           livenessProbe:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 15
             periodSeconds: 20
           volumeMounts:
             - name: tmp
@@ -91,7 +112,8 @@ spec:
       port: 80
       targetPort: http
 ---
-# Default-deny for the pod, except HTTP on 8080 in and DNS out
+# One rule per arrow in docs/ecommerce-architecture.md. Ports are the pod's
+# (8080), not the Service's (80): policies see traffic after the Service.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -106,7 +128,12 @@ spec:
       app: orders
   policyTypes: ["Ingress", "Egress"]
   ingress:
-    - ports:
+    # Only the gateway places and reads orders
+    - from:
+        - podSelector:
+            matchLabels:
+              app: gateway
+      ports:
         - protocol: TCP
           port: 8080
   egress:
@@ -115,3 +142,35 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: rabbitmq
+      ports:
+        - protocol: TCP
+          port: 5672
+    - to:
+        - podSelector:
+            matchLabels:
+              app: kafka
+      ports:
+        - protocol: TCP
+          port: 9092
+    # Prices from catalog, reservations in inventory
+    - to:
+        - podSelector:
+            matchLabels:
+              app: catalog
+        - podSelector:
+            matchLabels:
+              app: inventory
+      ports:
+        - protocol: TCP
+          port: 8080

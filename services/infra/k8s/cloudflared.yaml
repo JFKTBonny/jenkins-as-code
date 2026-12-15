@@ -1,0 +1,115 @@
+# Optional: a Cloudflare Tunnel to put the shop on the internet, the same idea
+# as the "tunnel" profile in compose. NOT part of services/kustomization.yaml;
+# apply it on its own once the token Secret exists:
+#
+#   SHOP_TUNNEL_TOKEN=… in services/.env, then services/infra/k8s/create-secrets.sh
+#   kubectl -n shop apply -f services/infra/k8s/cloudflared.yaml
+#
+# In the Cloudflare dashboard, route the public hostname to http://gateway:80
+# (the gateway Service), and set COOKIE_SECURE=true on the gateway.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudflared
+  labels:
+    app: cloudflared
+  annotations:
+    checkov.io/skip1: CKV_K8S_21=Namespace is supplied with kubectl -n
+    checkov.io/skip2: CKV_K8S_35=cloudflared reads TUNNEL_TOKEN from the environment; mounted files are a tracked follow-up
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cloudflared
+  template:
+    metadata:
+      labels:
+        app: cloudflared
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+          imagePullPolicy: Always
+          args: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "run"]
+          envFrom:
+            - secretRef:
+                name: cloudflared-secrets   # TUNNEL_TOKEN
+          ports:
+            - name: metrics
+              containerPort: 2000
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+              ephemeral-storage: 16Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: metrics
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /ready
+              port: metrics
+            initialDelaySeconds: 30
+            periodSeconds: 30
+---
+# The tunnel may reach Cloudflare's edge and the gateway: no other service,
+# database or broker.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudflared
+  labels:
+    app: cloudflared
+  annotations:
+    checkov.io/skip1: CKV_K8S_21=Namespace is supplied with kubectl -n
+spec:
+  podSelector:
+    matchLabels:
+      app: cloudflared
+  policyTypes: ["Ingress", "Egress"]
+  # No ingress rules: with Ingress in policyTypes, all incoming traffic is denied
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: gateway
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Cloudflare's edge: QUIC or HTTP/2 on 7844, API on 443
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+      ports:
+        - protocol: TCP
+          port: 7844
+        - protocol: UDP
+          port: 7844
+        - protocol: TCP
+          port: 443

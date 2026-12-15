@@ -1,0 +1,12 @@
+# The shop's shared infrastructure. Included by services/kustomization.yaml,
+# which also generates the "postgres-init" ConfigMap (the init script lives in
+# services/infra/postgres/, outside this folder). cloudflared.yaml is optional
+# and applied on its own.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - redis.yaml
+  - rabbitmq.yaml
+  - kafka.yaml

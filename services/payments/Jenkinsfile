@@ -277,7 +277,10 @@ pipeline {
           withCredentials([file(credentialsId: 'kubeconfig-staging', variable: 'KUBECONFIG')]) {
             sh '''
               kubectl -n staging set image deployment/"$APP_NAME" app="$IMAGE"
+              # The RabbitMQ worker runs the same image (k8s/worker.yaml)
+              kubectl -n staging set image deployment/"$APP_NAME"-worker app="$IMAGE"
               kubectl -n staging rollout status deployment/"$APP_NAME" --timeout=180s
+              kubectl -n staging rollout status deployment/"$APP_NAME"-worker --timeout=180s
             '''
           }
         }
@@ -319,7 +322,10 @@ pipeline {
             sh '''
               cosign verify --key cosign.pub "$IMAGE" >/dev/null
               kubectl -n production set image deployment/"$APP_NAME" app="$IMAGE"
+              # The RabbitMQ worker runs the same image (k8s/worker.yaml)
+              kubectl -n production set image deployment/"$APP_NAME"-worker app="$IMAGE"
               kubectl -n production rollout status deployment/"$APP_NAME" --timeout=300s
+              kubectl -n production rollout status deployment/"$APP_NAME"-worker --timeout=300s
             '''
           }
         }
