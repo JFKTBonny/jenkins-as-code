@@ -101,7 +101,7 @@ ok "the same Idempotency-Key answers the same order (no double purchase)"
 ok "payments approved it through RabbitMQ: order PAID"
 
 wait_available "$SHEA" $((shea_before - 2))
-ok "inventory committed the reservation (OrderPaid on Kafka): $((shea_before - 2)) left"
+ok "the stock went down: $((shea_before - 2)) left"
 
 api GET /cart
 [[ "$(jq .count <<<"$BODY")" == 0 ]] || fail "basket not emptied: $BODY"
@@ -150,6 +150,17 @@ if [[ -n "$ADMIN_PASSWORD" ]]; then
   done
   (( sold >= 2 )) || fail "catalog sold count did not move: $sold"
   ok "catalog counted the sale (OrderPaid on Kafka): shea sold $sold"
+  # "available" drops as soon as stock is reserved, so only "reserved" shows the
+  # reservation was committed. (A consumer with no partitions once passed every
+  # other check here.)
+  for _ in $(seq 1 20); do
+    reserved="$(jq -r --arg id "$SHEA" '.inventory[] | select(.id == $id) | .reserved' <<<"$BODY")"
+    (( reserved == 0 )) && break
+    sleep 0.5
+    api GET /admin/dashboard
+  done
+  (( reserved == 0 )) || fail "inventory still holds $reserved shea butter: OrderPaid did not commit the reservation"
+  ok "inventory committed the reservation (OrderPaid on Kafka): no shea butter left on hold"
   ok "back-office: $(jq -r '.stats.totalOrders' <<<"$BODY") orders, revenue $(jq -r '.stats.revenueCents / 100' <<<"$BODY") EUR"
 else
   echo "  (ADMIN_PASSWORD not set: back-office checks skipped)"
