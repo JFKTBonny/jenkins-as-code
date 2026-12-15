@@ -15,6 +15,22 @@ and Kafka contracts) is in [docs/ecommerce-architecture.md](../docs/ecommerce-ar
 | `orders/` | Checkout, order states, outbox, stats | .NET 10, EF Core (Npgsql) | Postgres; catalog, inventory (REST); RabbitMQ; Kafka | xUnit, coverlet, dotnet-sonarscanner |
 | `payments/` | Fake payment provider (API + RabbitMQ worker) | Python 3.13, Flask, SQLAlchemy, pika | Postgres; RabbitMQ | pytest-cov, Bandit, pip-audit |
 
+**How each service was built, step by step** (the ideas, every file in the order it was
+written, and the pipeline failures fixed on the way, with their commits):
+[gateway](gateway/HOW-IT-WAS-BUILT.md) ·
+[catalog](catalog/HOW-IT-WAS-BUILT.md) ·
+[inventory](inventory/HOW-IT-WAS-BUILT.md) ·
+[orders](orders/HOW-IT-WAS-BUILT.md) ·
+[payments](payments/HOW-IT-WAS-BUILT.md)
+
+**On Kubernetes** (manifests, Secrets, NetworkPolicies, and every command used to build and
+test them): [the shared part](infra/k8s/HOW-IT-WAS-BUILT.md), then per service
+[gateway](gateway/k8s/HOW-IT-WAS-BUILT.md) ·
+[catalog](catalog/k8s/HOW-IT-WAS-BUILT.md) ·
+[inventory](inventory/k8s/HOW-IT-WAS-BUILT.md) ·
+[orders](orders/k8s/HOW-IT-WAS-BUILT.md) ·
+[payments](payments/k8s/HOW-IT-WAS-BUILT.md)
+
 ## What a purchase does
 
 1. The browser talks only to the **gateway** (session cookie + CSRF token). The basket lives in Redis.
@@ -53,7 +69,7 @@ cp .env.example .env                 # then set a random value for every passwor
 docker compose up -d --build
 docker compose ps                    # wait until all services are (healthy)
 xdg-open http://localhost:8084       # the storefront; the back-office is at #/admin
-../scripts/ecommerce-e2e.sh          # 17 end-to-end checks through the gateway
+../scripts/ecommerce-e2e.sh          # 19 end-to-end checks through the gateway
 docker compose down                  # add -v to also delete the data
 ```
 
@@ -76,7 +92,7 @@ The other services answer on the internal `shop-services` network. Postgres, Red
 Kafka sit on `shop-data`, which has no route out. To look inside:
 
 ```bash
-docker compose exec postgres psql -U postgres -d orders -c 'select status, count(*) from orders group by 1'
+docker compose exec postgres psql -U postgres -d orders -c 'select "Status", count(*) from orders group by 1'   # EF Core keeps C# names: quote them
 docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 \
   --topic orders.events --from-beginning --max-messages 5
 docker compose logs -f payments-worker orders
@@ -138,10 +154,13 @@ rate limits count each visitor. Payments stay fake: the shop never handles real 
 1. Push a folder as its own Git repository. The `Jenkinsfile` must sit at the repo root.
 2. Edit `REGISTRY` and `STAGING_URL` at the top of the `Jenkinsfile`.
 3. Create a **Multibranch Pipeline** job pointing at the repo.
-4. Before the first `main` build, create the workloads once per environment:
+4. Before the first `main` build, create the workloads once per environment. A service
+   needs the shop's infrastructure and its Secret (see
+   [infra/k8s/HOW-IT-WAS-BUILT.md](infra/k8s/HOW-IT-WAS-BUILT.md)):
    ```bash
    kubectl create namespace staging
-   kubectl apply -n staging -f k8s/
+   NAMESPACE=staging infra/k8s/create-secrets.sh
+   kubectl apply -n staging -k k8s/          # -k: the folder holds a kustomization.yaml
    ```
    From then on, the pipeline only runs `kubectl set image`.
 5. Push to a feature branch first. That runs stages 1–12 (everything up to the SBOM)
@@ -190,9 +209,10 @@ Checked on 2026-12-14, each service in its pipeline's build image, then the whol
 
 ## Known gaps
 
-- **Kubernetes:** the manifests still deploy each service on its own. Running the whole shop
-  in a cluster (Postgres, Redis, RabbitMQ and Kafka, Secrets, the payments worker as a second
-  Deployment, NetworkPolicies for each arrow) is part of the k3d phase of the roadmap.
+- **Kubernetes:** the whole shop runs on a local kind cluster (`kubectl apply -k services/`,
+  step by step in [infra/k8s/HOW-IT-WAS-BUILT.md](infra/k8s/HOW-IT-WAS-BUILT.md)). Still to
+  do: Helm charts, secrets mounted as files instead of environment variables, an Ingress
+  with TLS, and more than one orders replica (its outbox relay must claim rows first).
 - **Service-to-service calls are not authenticated** except the admin endpoints (shared
   `INTERNAL_API_TOKEN`); mTLS is planned in phase 8.
 - **Schemas:** catalog uses Flyway migrations; inventory and payments create their tables if

@@ -1,5 +1,6 @@
-# Hardened Deployment + Service for inventory.
-# Apply per environment:  kubectl apply -n staging -f k8s/
+# Hardened Deployment + Service + NetworkPolicy for inventory.
+# The whole shop:      kubectl apply -k services/          (see services/infra/k8s/HOW-IT-WAS-BUILT.md)
+# This service alone:  kubectl apply -n staging -k k8s/    (needs the infra and the Secret "inventory-secrets")
 # The pipeline then rolls out new images with:  kubectl set image deployment/inventory app=<image>
 apiVersion: apps/v1
 kind: Deployment
@@ -8,9 +9,10 @@ metadata:
   labels:
     app: inventory
   annotations:
-    # Namespace comes from `kubectl -n`, and the pipeline sets the image tag at deploy time
+    # Namespace comes from kustomize or `kubectl -n`, and the pipeline sets the image tag at deploy time
     checkov.io/skip1: CKV_K8S_21=Namespace is supplied with kubectl -n per environment
     checkov.io/skip2: CKV_K8S_43=Image is set by the pipeline (signed and verified with cosign)
+    checkov.io/skip3: CKV_K8S_35=The app reads its configuration from environment variables; mounted secret files are a tracked follow-up
 spec:
   replicas: 2
   selector:
@@ -22,6 +24,7 @@ spec:
         app: inventory
     spec:
       automountServiceAccountToken: false
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -39,9 +42,14 @@ spec:
           env:
             - name: PORT
               value: "8080"
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: kafka:9092
+          envFrom:
+            - secretRef:
+                name: inventory-secrets  # INVENTORY_DB_URL, INTERNAL_API_TOKEN
           resources:
             requests:
-              cpu: 100m
+              cpu: 50m
               memory: 64Mi
               ephemeral-storage: 64Mi
             limits:
@@ -54,17 +62,22 @@ spec:
             privileged: false
             capabilities:
               drop: ["ALL"]
-          readinessProbe:
+          # It listens only once Postgres answers: allow up to 3 minutes for that
+          startupProbe:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
             periodSeconds: 10
           livenessProbe:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 10
             periodSeconds: 20
           volumeMounts:
             - name: tmp
@@ -91,7 +104,8 @@ spec:
       port: 80
       targetPort: http
 ---
-# Default-deny for the pod, except HTTP on 8080 in and DNS out
+# One rule per arrow in docs/ecommerce-architecture.md. Ports are the pod's
+# (8080), not the Service's (80): policies see traffic after the Service.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -106,7 +120,15 @@ spec:
       app: inventory
   policyTypes: ["Ingress", "Egress"]
   ingress:
-    - ports:
+    # gateway (stock badges, restock) and orders (reservations)
+    - from:
+        - podSelector:
+            matchLabels:
+              app: gateway
+        - podSelector:
+            matchLabels:
+              app: orders
+      ports:
         - protocol: TCP
           port: 8080
   egress:
@@ -115,3 +137,17 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: kafka
+      ports:
+        - protocol: TCP
+          port: 9092

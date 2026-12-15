@@ -1,0 +1,128 @@
+# Redis 8: the gateway's sessions, baskets, response cache and rate-limit
+# counters. Password from the Secret "redis-secrets" (infra/k8s/create-secrets.sh).
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  labels:
+    app: redis
+  annotations:
+    checkov.io/skip1: CKV_K8S_21=Namespace is set by kustomize (services/kustomization.yaml) or kubectl -n
+spec:
+  clusterIP: None
+  selector:
+    app: redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+  labels:
+    app: redis
+  annotations:
+    checkov.io/skip1: CKV_K8S_21=Namespace is set by kustomize (services/kustomization.yaml) or kubectl -n
+    checkov.io/skip2: CKV_K8S_35=The password reaches redis-server from the environment, as in compose; mounted files are a tracked follow-up
+spec:
+  serviceName: redis
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: redis:8-alpine@sha256:2bde1a2433be5f310d1be735ac9024348caee9e03de84e20f17bc324d8c04177
+          imagePullPolicy: Always
+          # The shell reads the password from the environment, so it is not in the
+          # pod spec. Append-only file: baskets survive a restart. maxmemory +
+          # allkeys-lru: under pressure the oldest cache entries go first.
+          command:
+            - sh
+            - -c
+            - >-
+              exec redis-server --requirepass "$REDIS_PASSWORD"
+              --appendonly yes --maxmemory 96mb --maxmemory-policy allkeys-lru
+          ports:
+            - name: redis
+              containerPort: 6379
+          envFrom:
+            - secretRef:
+                name: redis-secrets   # REDIS_PASSWORD
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+              ephemeral-storage: 16Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli -a \"$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli -a \"$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 256Mi
+---
+# Only the gateway talks to Redis; Redis needs no egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis
+  labels:
+    app: redis
+  annotations:
+    checkov.io/skip1: CKV_K8S_21=Namespace is set by kustomize (services/kustomization.yaml) or kubectl -n
+spec:
+  podSelector:
+    matchLabels:
+      app: redis
+  policyTypes: ["Ingress", "Egress"]
+  # No egress rules: with Egress in policyTypes, all outgoing traffic is denied
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: gateway
+      ports:
+        - protocol: TCP
+          port: 6379

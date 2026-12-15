@@ -1,0 +1,141 @@
+# RabbitMQ 4.2: commands (orders -> payments payment.request, payment.result
+# back). The services declare the exchanges and quorum queues themselves.
+# User and password from the Secret "rabbitmq-secrets" (infra/k8s/create-secrets.sh).
+# Management UI: kubectl -n shop port-forward svc/rabbitmq 15672:15672
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  labels:
+    app: rabbitmq
+  annotations:
+    checkov.io/skip1: CKV_K8S_21=Namespace is set by kustomize (services/kustomization.yaml) or kubectl -n
+spec:
+  clusterIP: None
+  selector:
+    app: rabbitmq
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: amqp
+    - name: management
+      port: 15672
+      targetPort: management
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  labels:
+    app: rabbitmq
+  annotations:
+    checkov.io/skip1: CKV_K8S_21=Namespace is set by kustomize (services/kustomization.yaml) or kubectl -n
+    checkov.io/skip2: CKV_K8S_35=The rabbitmq image reads its default user from the environment; mounted files are a tracked follow-up
+spec:
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+    spec:
+      automountServiceAccountToken: false
+      # Matters here: RabbitMQ reads RABBITMQ_* variables, and Kubernetes would
+      # otherwise inject RABBITMQ_PORT=tcp://… for the Service of the same name.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:4.2-management-alpine@sha256:3c183621981f7b5535650833a7bb7abf79fcce7dec753bf31ff7d1d221fce2c2
+          imagePullPolicy: Always
+          ports:
+            - name: amqp
+              containerPort: 5672
+            - name: management
+              containerPort: 15672
+          env:
+            - name: RABBITMQ_DEFAULT_VHOST
+              value: shop
+          envFrom:
+            - secretRef:
+                name: rabbitmq-secrets   # RABBITMQ_DEFAULT_USER, RABBITMQ_DEFAULT_PASS
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+              ephemeral-storage: 32Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+              ephemeral-storage: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 15
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/rabbitmq
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 512Mi
+---
+# AMQP only from orders and the payments worker. The management UI port has no
+# allowed client in the cluster: reach it with kubectl port-forward.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rabbitmq
+  labels:
+    app: rabbitmq
+  annotations:
+    checkov.io/skip1: CKV_K8S_21=Namespace is set by kustomize (services/kustomization.yaml) or kubectl -n
+spec:
+  podSelector:
+    matchLabels:
+      app: rabbitmq
+  policyTypes: ["Ingress", "Egress"]
+  # No egress rules: with Egress in policyTypes, all outgoing traffic is denied
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: ["orders", "payments-worker"]
+      ports:
+        - protocol: TCP
+          port: 5672

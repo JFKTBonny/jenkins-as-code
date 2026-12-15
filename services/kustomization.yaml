@@ -1,0 +1,58 @@
+# The whole Afro Market on a local Kubernetes cluster (kind):
+#
+#   kind create cluster --config infra/k8s/kind-cluster.yaml
+#   docker compose build && kind load docker-image --name afro-shop shop/{gateway,catalog,inventory,orders,payments}:local
+#   kubectl apply -f infra/k8s/namespace.yaml        # the namespace first: the Secrets go in it
+#   infra/k8s/create-secrets.sh                      # Secrets from services/.env
+#   kubectl apply -k .                               # this file
+#
+# Step by step, with every command: infra/k8s/HOW-IT-WAS-BUILT.md
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: shop
+
+resources:
+  - infra/k8s          # namespace, Postgres, Redis, RabbitMQ, Kafka (+ topic Job)
+  - gateway/k8s
+  - catalog/k8s
+  - inventory/k8s
+  - orders/k8s
+  - payments/k8s       # API + worker
+
+# The Postgres init script is shared with compose, so it is not copied: the
+# ConfigMap is generated from the original. The name gets a content hash, so a
+# changed script rolls the Postgres pod.
+configMapGenerator:
+  - name: postgres-init
+    files:
+      - infra/postgres/01-service-databases.sh
+
+# Locally the images are the ones `docker compose build` made, loaded into kind.
+# Staging and production keep registry.example.com/team/<app> (set by the pipeline).
+images:
+  - name: registry.example.com/team/gateway
+    newName: shop/gateway
+    newTag: local
+  - name: registry.example.com/team/catalog
+    newName: shop/catalog
+    newTag: local
+  - name: registry.example.com/team/inventory
+    newName: shop/inventory
+    newTag: local
+  - name: registry.example.com/team/orders
+    newName: shop/orders
+    newTag: local
+  - name: registry.example.com/team/payments
+    newName: shop/payments
+    newTag: local
+
+# Local images exist only on the kind node: never try to pull them.
+patches:
+  - target:
+      kind: Deployment
+      name: gateway|catalog|inventory|orders|payments|payments-worker
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent

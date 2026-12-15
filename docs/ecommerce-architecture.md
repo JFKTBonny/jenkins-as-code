@@ -240,5 +240,5 @@ compose first, then with all five pipelines green before the pull request.
 Testing approach: the pipelines run **unit tests** with fakes in place of Postgres and the
 brokers (H2 for Java, SQLite for Python and .NET, a scripted fake DB for Go, in-memory Redis
 for Node), so they still need nothing but the build image. The full flow is checked by
-`scripts/ecommerce-e2e.sh` against `docker compose` (17 checks), locally or through the
+`scripts/ecommerce-e2e.sh` against `docker compose` (19 checks), locally or through the
 public address. All five pipelines were green on build #3 of `feature/afro-market` (PR #11).

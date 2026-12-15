@@ -1,0 +1,6 @@
+# kubectl apply -n <namespace> -k services/payments/k8s   (or the whole shop: kubectl apply -k services/)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml   # the read-only HTTP API
+  - worker.yaml       # the RabbitMQ worker (same image)

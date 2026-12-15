@@ -1,5 +1,6 @@
-# Hardened Deployment + Service for gateway.
-# Apply per environment:  kubectl apply -n staging -f k8s/
+# Hardened Deployment + Service + NetworkPolicy for the gateway (storefront).
+# The whole shop:      kubectl apply -k services/          (see services/infra/k8s/HOW-IT-WAS-BUILT.md)
+# This service alone:  kubectl apply -n staging -k k8s/    (needs the infra, the services and the Secret "gateway-secrets")
 # The pipeline then rolls out new images with:  kubectl set image deployment/gateway app=<image>
 apiVersion: apps/v1
 kind: Deployment
@@ -8,9 +9,10 @@ metadata:
   labels:
     app: gateway
   annotations:
-    # Namespace comes from `kubectl -n`, and the pipeline sets the image tag at deploy time
+    # Namespace comes from kustomize or `kubectl -n`, and the pipeline sets the image tag at deploy time
     checkov.io/skip1: CKV_K8S_21=Namespace is supplied with kubectl -n per environment
     checkov.io/skip2: CKV_K8S_43=Image is set by the pipeline (signed and verified with cosign)
+    checkov.io/skip3: CKV_K8S_35=The app reads its configuration from environment variables; mounted secret files are a tracked follow-up
 spec:
   replicas: 2
   selector:
@@ -22,6 +24,7 @@ spec:
         app: gateway
     spec:
       automountServiceAccountToken: false
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -39,6 +42,23 @@ spec:
           env:
             - name: PORT
               value: "8080"
+            # The Services listen on port 80 (→ 8080 in the pods)
+            - name: CATALOG_URL
+              value: http://catalog/
+            - name: INVENTORY_URL
+              value: http://inventory/
+            - name: ORDERS_URL
+              value: http://orders/
+            # "true" once the shop is served over HTTPS (cloudflared, an ingress with TLS)
+            - name: COOKIE_SECURE
+              value: "false"
+            # Trust X-Forwarded-For only from private addresses (cloudflared, an
+            # ingress controller), so rate limits count visitors, not the proxy
+            - name: TRUST_PROXY
+              value: uniquelocal
+          envFrom:
+            - secretRef:
+                name: gateway-secrets    # REDIS_URL, GATEWAY_DB_URL, ADMIN_PASSWORD, INTERNAL_API_TOKEN
           resources:
             requests:
               cpu: 100m
@@ -54,17 +74,22 @@ spec:
             privileged: false
             capabilities:
               drop: ["ALL"]
-          readinessProbe:
+          # It listens only once Redis and Postgres answer: allow up to 3 minutes
+          startupProbe:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
             periodSeconds: 10
           livenessProbe:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 15
             periodSeconds: 20
           volumeMounts:
             - name: tmp
@@ -91,7 +116,9 @@ spec:
       port: 80
       targetPort: http
 ---
-# Default-deny for the pod, except HTTP on 8080 in and DNS out
+# The front door: HTTP in from anywhere (cloudflared, an ingress controller,
+# kubectl port-forward). Out: only what it calls, one rule per arrow in
+# docs/ecommerce-architecture.md (pod ports, not Service ports).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -115,3 +142,30 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: redis
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: catalog
+        - podSelector:
+            matchLabels:
+              app: inventory
+        - podSelector:
+            matchLabels:
+              app: orders
+      ports:
+        - protocol: TCP
+          port: 8080
